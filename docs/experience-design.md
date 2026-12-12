@@ -56,7 +56,7 @@ ResellerB       EUR 1,120 all-in     Similar route, different cancellation
 TravelPlatformC From EUR 250/person  Date, fees and capacity unknown
 ```
 
-Open a row to compare date, party, rate basis, currency, fees/taxes, duration, capacity, pickup, itinerary/inclusions, cancellation and source-reported availability. Show raw wording, normalized arithmetic, source links, observation time and match decision/version. Do not call a similar or incomplete offer exactly cheaper, or present a source's availability as guaranteed. A failed source shows last good observation and a failure, not a fresh quote. Competitor observations are public external data when actually fetched; label fixture data separately.
+Open a row to compare date, party, rate basis, currency, fees/taxes, duration, capacity, pickup, itinerary/inclusions, cancellation and source-reported availability. Show raw wording and original currency/precision, normalized arithmetic, source links, observation times, comparison policy and match decision/version. Mark stale, unknown or excessively skewed inputs “Last observed” and withhold current actionable rankings and recommendations. Historical views use their recorded policy and evaluation time. Do not call a similar or incomplete offer exactly cheaper, or present a source's availability as guaranteed. A failed source shows last good observation and a failure, not a fresh quote. Competitor observations are public external data when actually fetched; label fixture data separately.
 
 A price, availability or terms change opens a commercial opportunity case, visually distinct from an operational contradiction. Group repeated updates for the same offer into one review item while retaining the individual observations. Let the operator accept or reject product matches and inspect an editable internal recommendation. A case decision is not automatically a reusable mapping: provide a separate proposal and approval with platform, product/variant scope, dates and evidence. A relevant new offer or term marks its recommendation stale; unrelated bookings and financial cases remain current. No price is changed automatically.
 
@@ -128,6 +128,7 @@ After an affirmative request, call the [link endpoint](api-contract.md#test-paym
 | Loading | Keep current snapshot visible, disable duplicate submission and announce progress. |
 | Failed scrape or invalid extraction | Show affected source, last good capture and retry; mark the affected source stale, keep prior values and never invent zeros. A failed portal refresh stales the portal. |
 | Competitor terms incomplete or incompatible | Show raw observation and missing or different terms; suppress exact-cheaper verdict and request review. |
+| Competitor/reference stale, time unknown or skew excessive | Show last-observed values and both times; suppress current actionable ranking and recommendation until eligible observations are available. |
 | Stale portal | Keep review available; withhold voice answers and new links and offer a live refresh. Other source health remains independently visible. |
 | Stale draft or decision | Show the newly relevant evidence and require fresh approval. Unrelated graph changes do not block the action. |
 | Historical or comparison view | Identify selected hashes and mark read-only. Hide write and current call actions. Unknown hashes produce an error. |
