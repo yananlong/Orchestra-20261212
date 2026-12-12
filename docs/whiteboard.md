@@ -76,8 +76,8 @@ sequenceDiagram
         Operator->>App: Review M1, separately approve scoped rule
         App->>DB: Publish case decision and rule version
         Operator->>App: Import held-out grouped invoice G1
-        App->>DB: Record rule application and ambiguous candidate
-        App-->>Operator: Show 2 vehicles and 4 travelers; request identity review
+        App->>DB: Record ambiguous candidate and hold its rule application
+        App-->>Operator: Request identity review before applying the rule
         Operator->>App: Request configured multi-platform capture
         App->>FC: Crawl or scrape selected public sources
         FC->>Markets: Fetch offers
@@ -86,7 +86,8 @@ sequenceDiagram
         App->>DB: Publish offers and scoped candidate matches
         App-->>Operator: Compare terms; review opportunity
     else Capture failed
-        App-->>Operator: Hold batch and show last good capture
+        App->>App: Persist failed source-health revision
+        App-->>Operator: Hold business batch and show last good capture
     end
 ```
 

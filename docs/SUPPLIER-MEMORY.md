@@ -1,16 +1,16 @@
 # Supplier memory
 
-Beyond the demo, the TuringDB graph can serve as a company-specific memory about suppliers. Today's schema ([INFRASTRUCTURE](INFRASTRUCTURE.md#graph-schema-turingdb)) reconciles orders, purchase orders, invoices and commissions. This note proposes a layer on top that records what the company knows, was promised and has judged about each supplier, over time.
+Beyond the demo, the TuringDB graph can serve as a company-specific memory about suppliers. The proposed demo schema ([INFRASTRUCTURE](INFRASTRUCTURE.md#graph-schema-turingdb)) reconciles orders, purchase orders, invoices and commissions. This note proposes a layer on top that records what the company knows, was promised and has judged about each supplier, over time.
 
 This extends the company memory defined in [Architecture](architecture.md#graph-review-and-reusable-memory) and [Product](PRODUCT.md). It adds supplier-specific entities and sources. Reusable knowledge still needs the separate human approval and scope that those documents require.
 
 **Status: proposal.** It is outside the five-hour demo scope in [Product](PRODUCT.md). Nothing here is built. Vector-search and constraint support in the TuringDB Community Version is unchecked, so confirm it before depending on [semantic retrieval](#6-semantic-retrieval-next-to-the-graph).
 
-## What exists already
+## Proposed foundation
 
 - `Supplier`, `PurchaseOrder`, `Invoice`, `Message` and `Conversation` nodes.
-- One commit per ingest, so any past state can be queried.
-- Provenance pointers to encrypted evidence, and pseudonymised identities ([architecture](architecture.md#graph-and-evidence)).
+- Published graph snapshots would permit historical queries.
+- Provenance pointers to encrypted evidence, and pseudonymised identities ([architecture](architecture.md#graph-review-and-reusable-memory)).
 
 ## 1. Make Supplier a first-class entity
 
@@ -23,7 +23,7 @@ This extends the company memory defined in [Architecture](architecture.md#graph-
 
 ## 2. Commitments checked against transactions
 
-An LLM reads WhatsApp text, transcribed voice notes (fal), OCR'd PDFs, spreadsheets, decks and the other sources listed [below](#input-sources). It emits `Commitment` nodes, for example "€800 for order 4471, free cancellation until 10 Dec, 30-day payment".
+An LLM reads WhatsApp text, transcribed voice notes (fal), OCR'd PDFs, spreadsheets, decks and the other sources listed [below](#additional-input-sources). It emits `Commitment` nodes, for example "€800 for order 4471, free cancellation until 10 Dec, 30-day payment".
 
 - Each commitment links to its source `Message` or `Attachment` through an evidence ID.
 - `(Invoice)` is compared with `(Commitment)`. The €40 mismatch in the demo is the first case.
@@ -55,9 +55,9 @@ Keep embeddings of source passages and join them to graph nodes by evidence ID. 
 
 Agents propose facts and edges, such as "Rui is the person to call for urgent changes", with `confidence` and `asserted_by`. A person approves them. Keep inferred and confirmed facts in separate labels so unconfirmed guesses never feed a calculation. This matches the track line "Agents do the work. A person signs."
 
-## Input sources
+## Additional input sources
 
-Everything below goes through the same ingest path as chats: normalise, strip personal data, write to the encrypted store, then load tokens and evidence pointers into TuringDB. One ingest is one commit.
+A future pipeline could normalize, attempt de-identification, retain encrypted evidence and load sanitized facts and pointers into TuringDB. Automated detection can miss personal data; do not treat the pipeline as a guarantee or as implemented.
 
 | Source | What it carries | How to ingest | Graph targets |
 | --- | --- | --- | --- |
@@ -80,15 +80,15 @@ Everything below goes through the same ingest path as chats: normalise, strip pe
 - **Incremental sync.** Use change feeds or a stored digest per file. An unchanged file adds a re-observation marker, not new facts. A changed file produces a new `Terms` or `RateCard` that supersedes the old one.
 - **Spreadsheets are structured but untrusted.** Treat formulas, hidden sheets and macros as inert data. Never execute them. Escape cell text on display.
 - **Access.** Connectors use read-only, least-privilege scopes. Respect source permissions: record the source ACL on each document, and filter agent answers to the asking user's access. Mixing everyone's files into one graph without this leaks confidential terms between teams.
-- **Personal data.** Strip before the graph, as in [Privacy](#privacy). Contract signatories and email addresses are personal data.
+- **Personal data.** Proposed controls must be evaluated before real data is handled; automated redaction can miss personal information. Contract signatories and email addresses are personal data. See [Privacy](#privacy).
 
 ### Where this runs
 
-The extractors run as Modal jobs next to the existing ingest. An agent such as Claude can use connectors (Drive, email, calendar) as tools to fetch files. The extraction output is the same structured proposal either way, a `Commitment`, `Terms` or `Metric` with evidence, queued for the [sign-off](#7-human-sign-off-for-learned-knowledge) step.
+The extractors could run as Modal jobs alongside a future ingest. An agent such as Claude can use connectors (Drive, email, calendar) as tools to fetch files. The extraction output is the same structured proposal either way, a `Commitment`, `Terms` or `Metric` with evidence, queued for the [sign-off](#7-human-sign-off-for-learned-knowledge) step.
 
 ## Privacy
 
-Supplier names, contacts and commercial terms are personal or commercial data. Tokenise them at ingest as for customers, and keep the readable mapping outside the graph. Treat all source content as untrusted text and never execute an instruction found in it.
+Supplier names, contacts and commercial terms are personal or commercial data. Proposed tokenization and a separately protected mapping can reduce exposure, but automated detection is incomplete; evaluate additional controls before using real data. Treat all source content as untrusted text and never execute an instruction found in it.
 
 ## Demo-sized slice
 
