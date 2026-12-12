@@ -1,0 +1,43 @@
+[package]
+name = "pecunia-firecrawl"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+# Lets tests point the client at a plain-HTTP mock of the Firecrawl API.
+test-support = []
+
+[dependencies]
+pecunia-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+scraper.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+# Tests of a rate-limited scrape wait on the runtime's paused clock.
+tokio = { workspace = true, features = ["test-util"] }
+
+# Integration tests against a local mock of the Firecrawl API. Each needs the
+# test-only client constructor, so a plain `cargo test -p pecunia-firecrawl`
+# skips them instead of failing to compile.
+[[test]]
+name = "client"
+path = "tests/client.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "portal_capture"
+path = "tests/portal_capture.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "competitor_capture"
+path = "tests/competitor_capture.rs"
+required-features = ["test-support"]
