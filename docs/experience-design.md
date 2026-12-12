@@ -50,10 +50,10 @@ Show confirmed backend voice events separately: “No voice request yet”, “B
 ```text
 Commercial opportunities · Synthetic comparison fixture
 Reference · 4 travelers · 15 Dec · 4h private · EUR 1,200 all-in
-MarketplaceA    EUR 1,120 all-in     Exact variant reviewed   [Evidence]
+Marketplace A    EUR 1,120 all-in     Exact variant reviewed   [Evidence]
                 Previous EUR 1,180 → EUR 1,120                Review →
-ResellerB       EUR 1,120 all-in     Similar route, different cancellation
-TravelPlatformC From EUR 250/person  Date, fees and capacity unknown
+Reseller B       EUR 1,120 all-in     Similar route, different cancellation
+Travel Platform C From EUR 250/person  Date, fees and capacity unknown
 ```
 
 Open a row to compare date, party, rate basis, currency, fees/taxes, duration, capacity, pickup, itinerary/inclusions, cancellation and source-reported availability. Show raw wording and original currency/precision, normalized arithmetic, source links, observation times, comparison policy and match decision/version. Mark stale, unknown or excessively skewed inputs “Last observed” and withhold current actionable rankings and recommendations. Historical views use their recorded policy and evaluation time. Do not call a similar or incomplete offer exactly cheaper, or present a source's availability as guaranteed. A failed source shows last good observation and a failure, not a fresh quote. Competitor observations are public external data when actually fetched; label fixture data separately.
@@ -80,7 +80,7 @@ Expand each citation to its sanitized source extract, source time/precision and 
 
 **Pickup · booking 4471.** Display the portal's 09:00 and supplier's 09:30 claims, both for 15 December 2026 Europe/Paris, their sources and freshness. Label the value “Unconfirmed” until the operator chooses a value, cites the claims, enters a rationale and approves. Record reviewer, time and decision version; show both original claims after resolution. A later relevant claim marks the decision stale and voice returns unconfirmed again. The pickup decision never approves I1's charge or releases its commission hold.
 
-**Unit meaning · M1.** Show `M1-L` (2 units, 4 travelers) and `M1-N` (unit means vehicle) as excerpts from the same source, not two independent confirmations. An operator may resolve this specific case, then choose a separate “Propose reusable rule” action. The proposal shows supplier S1, shuttle product, effective date, evidence, reviewer and proposed `unit` → `vehicle` meaning. A distinct approval promotes it. In G1 display the exact applied rule version and citations next to “2 vehicles; 4 travelers”; outside scope, or with overlapping applicable rules, leave the interpretation in review.
+**Unit meaning · M1.** Show `M1-L` (2 units, 4 travelers) and `M1-N` (unit means vehicle) as excerpts from the same source, not two independent confirmations. An operator may resolve this specific case, then choose a separate “Propose reusable rule” action. The proposal shows supplier S1, shuttle product, effective date, evidence, reviewer and proposed `unit` → `vehicle` meaning. A distinct approval promotes it. In G1 keep ambiguous L1 in review until its booking is resolved and its evidenced booking creation date meets the cutoff. Then display the exact applied rule version and citations next to “2 vehicles; 4 travelers”; outside scope, missing date, ambiguous identity or overlapping rules leave the interpretation in review.
 
 **Grouped bill · G1.** Show 85000 cents document total, its two line calculations, linked and unlinked coverage, candidate orders and the unallocated remainder. Present `S-73` candidates without choosing one. Place its editable supplier-clarification draft beside evidence and approve it for manual sending only. The staged synthetic supplier response is an observation for review; offer an explicit identity decision, then allocation approval when all line and document sums conserve. Before approval show proposed L2, zero approved allocation and 85000 pending; projected orders keep their agreed cost basis, not zero invoice cost. After approval show 35000 to 4473 and 50000 to 4475, with citations and decision version.
 

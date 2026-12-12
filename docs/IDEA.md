@@ -23,7 +23,7 @@ PANO is probably not worth your time today.
 
 ```
 Platform chat JSON ─┐
-WhatsApp/WeChat ────┼─► Ingest (Modal, hourly) ─► Normalize ─► Strip personal data ─► TuringDB
+WhatsApp/WeChat ────┼─► Ingest (Modal, hourly) ─► Normalize ─► Attempt de-identification ─► TuringDB
 Platform listings ──┘   (Firecrawl, OCR, voice-note transcripts)    │ raw data → encrypted store
 (Firecrawl)                                                         ▼
                                      Agents: voice (PolyAI) · chat · reconciliation · attribution
@@ -56,7 +56,7 @@ Store the result as a weighted `ATTRIBUTED_TO` edge. That makes every commission
 
 ## Handling sensitive data
 
-- **Strip personal data at ingest, before anything reaches the graph.** Presidio or a small named-entity model on Modal can replace names, phone numbers, passport numbers and card numbers with tokens such as `CUST_PHONE_8f2a`. Automated detection can miss personal data; the proposed store and controls require evaluation before real data is used.
+- **Proposed de-identification.** Presidio or a small named-entity model on Modal can replace names, phone numbers, passport numbers and card numbers with tokens such as `CUST_PHONE_8f2a`. Automated detection can miss personal data; the proposed store and controls require evaluation before real data is used.
 - **Never take card details over the phone.** The synthetic demo uses an operator-visible no-money test link. Hosted payment processing does not automatically remove PCI responsibilities; see [PCI SSC FAQ 1092](https://www.pcisecuritystandards.org/faqs/1092/).
 
 ## A WhatsApp and WeChat caveat
