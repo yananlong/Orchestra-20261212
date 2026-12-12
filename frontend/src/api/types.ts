@@ -45,7 +45,10 @@ export interface Commission {
 
 export interface OrderSummary {
   id: string;
+  /** Order reference as spoken to the customer, e.g. "4471". */
   booking_ref: string;
+  /** The portal's own reference, e.g. "BK-4471". */
+  portal_booking_ref?: string | null;
   booking_status: string;
   currency: string;
   total_cents: Cents | null;
@@ -76,6 +79,9 @@ export interface OrderDetail extends OrderSummary {
   line_allocations?: LineAllocation[];
   /** Fixed v1 attribution note. */
   attribution_note?: string | null;
+  /** What the margin is computed from: the agreement, an invoice or an approved allocation. */
+  cost_basis?: { kind: 'agreement' | 'invoice' | 'allocation' | string; cents: Cents | null } | null;
+  case_states?: { id: string; state: string }[];
 }
 
 export interface LineAllocation {
@@ -209,6 +215,18 @@ export interface GroupedLine {
   total_cents: Cents | null;
   booking_created_on?: string | null;
   candidates: Candidate[];
+  allocation?: { allocation_id: string; amount_cents: Cents; order_id: string } | null;
+  unit_normalization?: UnitNormalization | null;
+}
+export interface UnitNormalization {
+  status: 'applied' | 'review' | string;
+  quantity?: number | null;
+  travelers?: number | null;
+  summary?: string | null;
+  reason?: string | null;
+  rule_id?: string | null;
+  rule_version?: number | null;
+  normalized_meaning?: string | null;
 }
 export interface GroupedBill {
   invoice_id: string;
@@ -217,6 +235,7 @@ export interface GroupedBill {
   linked_cents: Cents | null;
   unlinked_cents: Cents | null;
   pending_cents: Cents | null;
+  approved_allocation_cents?: Cents | null;
 }
 export interface ClassificationItem {
   id: string;
@@ -225,11 +244,16 @@ export interface ClassificationItem {
   source_id: string;
   lineage: string | null;
   suggested?: Classification | null;
+  approved_class?: Classification | null;
 }
 export type Classification = 'bundle_core' | 'bundle_addon' | 'double_entry' | 'single';
 
 export interface DecisionRecord {
   decision_id: string;
+  case_id?: string;
+  line_id?: string | null;
+  resolved_order_id?: string | null;
+  allocations?: { allocation_id: string; line_id: string; order_id: string; amount_cents: Cents }[];
   kind: DecisionKind;
   version: number;
   reviewer: string;
