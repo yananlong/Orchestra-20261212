@@ -39,7 +39,7 @@ fn field_view(field: &str, claims: Vec<&M>) -> Value {
     let portal_value = reseller.first().map(|c| value(c));
     let client_values: Vec<Value> = clients.iter().map(|c| value(c)).collect();
     let agrees = |v: &Value| portal_value.as_ref().is_none_or(|p| p == v);
-    let clients_disagree = clients.iter().any(|c| clients.iter().any(|d| value(d) != value(*c)));
+    let clients_disagree = clients.iter().any(|c| clients.iter().any(|d| value(d) != value(c)));
     let state = if clients.is_empty() {
         "unconfirmed"
     } else if clients_disagree || client_values.iter().any(|v| !agrees(v)) {

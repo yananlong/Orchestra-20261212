@@ -148,7 +148,7 @@ fn every_validation_rule_has_a_failing_case() {
 
     // cross-page agreement
     let mut c = valid();
-    edit(&mut c, B, "<td data-field=\"order_ref\">4475</td>", "<td data-field=\"order_ref\">4479</td>");
+    edit(&mut c, B, "<td data-field=\"order_ref\">4475</td>", "<td data-field=\"order_ref\">4499</td>");
     assert_eq!(code(&c), "cross_page_disagreement");
     let mut c = valid();
     edit(&mut c, B, "<td data-field=\"booking_status\">confirmed</td>", "<td data-field=\"booking_status\">completed</td>");
@@ -362,4 +362,26 @@ async fn firecrawl_rejects_bad_responses() {
     // provider outage
     let cap = FirecrawlCapture::new("http://127.0.0.1:1", "k", "http://portal.example");
     assert_eq!(cap.capture(O).await.unwrap_err().code, "provider_unavailable");
+}
+
+/// Opt-in live check against the real provider: needs `FIRECRAWL_API_KEY` and `LIVE_PORTAL_ORIGIN`.
+/// Costs provider credits, so it is ignored by default.
+#[tokio::test]
+#[ignore = "live Firecrawl call; costs credits"]
+async fn live_firecrawl_capture() {
+    let key = std::env::var("FIRECRAWL_API_KEY").expect("FIRECRAWL_API_KEY");
+    let origin = std::env::var("LIVE_PORTAL_ORIGIN").expect("LIVE_PORTAL_ORIGIN");
+    let cap = FirecrawlCapture::new("https://api.firecrawl.dev", &key, &origin);
+    match capture_portal(&cap).await {
+        Ok(caps) => {
+            for (p, c) in &caps {
+                println!("{p}: {} records, updated {:?}", c.records.len(), c.source_updated_at);
+            }
+            match validate_portal(&caps) {
+                Ok(()) => println!("validate_portal: ok"),
+                Err(e) => println!("validate_portal: {} {}", e.code, e.detail),
+            }
+        }
+        Err(e) => println!("capture: {} {}", e.code, e.detail),
+    }
 }

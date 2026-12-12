@@ -11,3 +11,13 @@
 12/12/2026, 10:49 - C5: Product confirmed: T-01 for tideline:BK-7003 and tideline:BK-7004
 12/12/2026, 10:50 - A4: Please confirm the pickup location and pickup time for tideline:BK-7003.
 12/12/2026, 10:51 - C5: Thanks, we will check with the group.
+12/12/2026, 10:52 - C6: Product confirmed: T-03 for tideline:BK-7005; Party size confirmed: 3 for tideline:BK-7005; Pickup location confirmed: Westminster Underground exit for tideline:BK-7005
+12/12/2026, 10:53 - C6: Pickup confirmed: 2026-12-13 10:00 Europe/London for tideline:BK-7005
+12/12/2026, 10:54 - C7: [call transcript] Product confirmed: T-04 for tideline:BK-7006; Party size confirmed: 3 for tideline:BK-7006; Pickup confirmed: 2026-12-14 07:30 Europe/London for tideline:BK-7006
+12/12/2026, 10:55 - C6: Product confirmed: T-06 for tideline:BK-7007; Party size confirmed: 5 for tideline:BK-7007
+12/12/2026, 10:56 - C6: Pickup location confirmed: Aldgate Underground exit for tideline:BK-7007; Pickup confirmed: 2026-12-13 20:00 Europe/London for tideline:BK-7007
+12/12/2026, 10:57 - C7: Product confirmed: T-07 for tideline:BK-7008
+12/12/2026, 10:58 - A4: Please confirm the party size, pickup location and pickup time for tideline:BK-7008.
+12/12/2026, 10:59 - C4: [voice note transcript] Product confirmed: T-08 for tideline:BK-7009; Party size confirmed: 4 for tideline:BK-7009; Pickup location confirmed: Liverpool Street Station exit for tideline:BK-7009
+12/12/2026, 11:00 - C4: Pickup confirmed: 2026-12-14 14:30 Europe/London for tideline:BK-7009
+12/12/2026, 11:01 - C5: [call transcript] Product confirmed: T-05 for tideline:BK-7010; Party size confirmed: 6 for tideline:BK-7010; Pickup location confirmed: Borough Market, Cathedral Street entrance for tideline:BK-7010; Pickup confirmed: 2026-12-13 12:00 Europe/London for tideline:BK-7010

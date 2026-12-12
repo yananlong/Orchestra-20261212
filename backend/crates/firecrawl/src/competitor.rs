@@ -232,7 +232,7 @@ fn same_number(a: &str, b: &str) -> bool {
 /// digits, commas, spaces and periods; a comma or space that groups thousands
 /// is removed before the run is parsed, so `€1,120.00` shows `1120.00` while
 /// `€12,5` does not show `125` and `€1270.00` does not show `270.00`.
-fn shows_number(text: &str, number: &str) -> bool {
+pub(crate) fn shows_number(text: &str, number: &str) -> bool {
     text.split(|c: char| !(c.is_ascii_digit() || matches!(c, ',' | '.' | ' ')))
         .filter_map(|token| parse_decimal(&ungrouped(token)))
         .any(|token| same_number(&token, number))

@@ -359,7 +359,7 @@ mod tests {
         assert!(render("/merchant/other").is_none());
         assert!(render("/merchant/orders?x=1").is_none());
         let o = render("/merchant/orders").unwrap();
-        assert_eq!(o.matches("<tr data-ref=\"harbor:").count(), 5);
+        assert_eq!(o.matches("<tr data-ref=\"harbor:").count(), 13);
         assert!(o.contains("reference-offers") && o.contains("T-Paris"));
         let b = render("/merchant/bookings").unwrap();
         assert!(b.contains("2026-12-15") && b.contains("09:00") && b.contains("Europe/Paris"));
@@ -376,7 +376,7 @@ mod tests {
         assert_eq!(t.matches(r#"<tr data-ref="tideline:"#).count(), 8);
         assert!(t.contains("Christmas Lights Evening Walking Tour") && t.contains("24.00"));
         let b = render("/reseller/bookings").unwrap();
-        assert_eq!(b.matches(r#"<tr data-ref="tideline:"#).count(), 4);
+        assert_eq!(b.matches(r#"<tr data-ref="tideline:"#).count(), 12);
         assert!(b.contains("2026-12-13") && b.contains("18:30") && b.contains("Europe/London") && b.contains("96.00") && b.contains("Strand Palace Hotel reception"));
         // The harbor pages are unchanged by the second platform.
         assert!(!render("/merchant/orders").unwrap().contains("tideline"));

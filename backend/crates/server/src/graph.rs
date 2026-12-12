@@ -9,9 +9,9 @@ pub type M = Map<String, Value>;
 
 const LABELS: &[&str] = &[
     "Order", "Booking", "Payment", "Claim", "Evidence", "ReviewCase", "PurchaseOrder", "Invoice", "InvoiceLine", "Message",
-    "Decision", "Draft", "KnowledgeRule", "RuleApplication", "Allocation", "ServiceLine", "TourProduct",
+    "Decision", "Draft", "KnowledgeRule", "RuleApplication", "Allocation", "ServiceLine", "TourProduct", "Offer", "CanonicalProduct",
 ];
-const RELS: &[&str] = &["FOR_ORDER", "CONCERNS", "CANDIDATE_FOR", "REFERENCES"];
+const RELS: &[&str] = &["FOR_ORDER", "CONCERNS", "CANDIDATE_FOR", "REFERENCES", "MATCHES"];
 
 pub struct Graph {
     pub snapshot: String,

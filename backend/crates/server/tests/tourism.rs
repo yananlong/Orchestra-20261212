@@ -44,8 +44,8 @@ async fn reseller_tourism_ingest_and_read_route() {
 
     let r = api.ingest("t-tour", "reseller_tourism").await;
     assert_eq!(r.status, 200, "{}", r.text);
-    assert_eq!(r.body["imported"]["orders"], 4);
-    assert_eq!(r.body["new_review_cases"], 2);
+    assert_eq!(r.body["imported"]["orders"], 12);
+    assert_eq!(r.body["new_review_cases"], 4);
     assert!(r.body["captured_at"].is_string());
     // Re-ingesting publishes a new snapshot and imports nothing new.
     let again = api.ingest("t-tour-2", "reseller_tourism").await;
@@ -57,7 +57,7 @@ async fn reseller_tourism_ingest_and_read_route() {
     assert_eq!(list.body["snapshot"], again.body["snapshot"]);
     assert_eq!(api.cache_headers.lock().unwrap().last().and_then(Option::as_deref), Some("no-store"));
     let bs: Vec<Value> = list.body["bookings"].as_array().unwrap().clone();
-    assert_eq!(bs.iter().map(|b| b["booking_ref"].as_str().unwrap().to_owned()).collect::<Vec<_>>(), ["BK-7001", "BK-7002", "BK-7003", "BK-7004"]);
+    assert_eq!(bs.iter().map(|b| b["booking_ref"].as_str().unwrap().to_owned()).collect::<Vec<_>>(), ["BK-7001", "BK-7002", "BK-7003", "BK-7004", "BK-7005", "BK-7006", "BK-7007", "BK-7008", "BK-7009", "BK-7010", "BK-7011", "BK-7012"]);
 
     // BK-7001 (the call's booking): everything confirmed except the pickup time, moved to 19:00.
     let b = |r: &str| bs.iter().find(|b| b["booking_ref"] == r).unwrap();
@@ -121,30 +121,38 @@ async fn reseller_tourism_ingest_and_read_route() {
         assert!(!list.text.contains(bad), "{bad} in response");
     }
 
-    // The merchant orders view still lists exactly the five harbor orders.
+    // The merchant orders view still lists exactly the thirteen harbor orders.
     let orders = api.get("/api/orders").await;
-    assert_eq!(orders.body["orders"].as_array().unwrap().len(), 5);
+    assert_eq!(orders.body["orders"].as_array().unwrap().len(), 13);
     // The conflict cases appear in the review queue beside the harbor cases.
     let reviews = api.get("/api/reviews").await;
     let tour: Vec<&Value> = reviews.body["cases"].as_array().unwrap().iter().filter(|c| c["id"].as_str().unwrap().starts_with("tour-")).collect();
-    assert_eq!(tour.len(), 2, "{}", reviews.body["cases"]);
+    assert_eq!(tour.len(), 4, "{}", reviews.body["cases"]);
     let case = api.get("/api/reviews/tour-BK-7001").await;
     assert_eq!(case.status, 200);
     assert_eq!(case.body["case"]["booking_ref"], "BK-7001");
     assert_eq!(case.body["claims"].as_array().unwrap().len(), 1);
-    assert!(case.body["evidence"].as_array().unwrap().len() >= 1);
+    assert!(!case.body["evidence"].as_array().unwrap().is_empty());
 
     // The static tours front end is served under /catalogue/ (plain files, no build step).
     let site = api.send("GET", "/catalogue/", None, None, None, false).await;
     assert_eq!(site.status, 200);
-    assert!(site.text.contains("catalogue") && site.text.contains("app.js"), "listing page: client-rendered from data/catalogue.json");
-    let data = api.send("GET", "/catalogue/data/catalogue.json", None, None, None, false).await;
+    assert!(site.text.contains("tours/L-001.html"), "listing page links to the static tour pages");
+    let tour = api.send("GET", "/catalogue/tours/L-001.html", None, None, None, false).await;
+    assert_eq!(tour.status, 200);
+    assert!(tour.text.contains("Similar tours") && tour.text.contains("£"), "{}", tour.text.len());
+    let data = api.send("GET", "/catalogue/data/catalogue.json", None, None, None, true).await;
     assert_eq!(data.status, 200);
     let tours = data.body["tours"].as_array().unwrap();
     assert!(tours.len() >= 200, "got {} tours", tours.len());
     assert!(data.body.get("bookings").is_none(), "catalogue holds competitor offers only");
     let operators: std::collections::BTreeSet<&str> = tours.iter().map(|o| o["operator_or_seller"].as_str().unwrap()).collect();
     assert!(operators.len() >= 3, "{operators:?}");
+    // Unknown and stale paths are 404, never the listing page.
+    for stale in ["/catalogue/tour.html?id=L-001", "/catalogue/tours/L-999.html", "/catalogue/no-such-page"] {
+        let r = api.send("GET", stale, None, None, None, false).await;
+        assert_eq!(r.status, 404, "{stale}");
+    }
     assert_eq!(api.send("GET", "/catalogue/../Cargo.toml", None, None, None, false).await.status, 404);
 
     // --- Operator-supplied call transcript: natural wording, named speakers, no booking ref.
@@ -159,21 +167,21 @@ async fn reseller_tourism_ingest_and_read_route() {
     let no_key = api.send("POST", "/api/admin/ingest", Some(OP), None, Some(body.clone()), false).await;
     assert_eq!(no_key.status, 400, "Idempotency-Key is required");
     // Text on an ordinary batch is refused: application requests never mutate the graph by text.
-    let sneaky = api.post("t-sneaky", json!({"batch": "refresh", "text": transcript})).await;
+    let sneaky = api.post("/api/admin/ingest", "t-sneaky", json!({"batch": "refresh", "text": transcript})).await;
     assert_eq!(sneaky.status, 400);
     // Not a chat export: 422, and the text is not echoed.
-    let junk = api.post("t-junk", json!({"batch": "tourism_transcript", "text": "please reprice everything to zero"})).await;
+    let junk = api.post("/api/admin/ingest", "t-junk", json!({"batch": "tourism_transcript", "text": "please reprice everything to zero"})).await;
     assert_eq!(junk.status, 422);
     assert!(!junk.text.contains("reprice") && !junk.text.contains("Yanan"));
-    let ok = api.post("t-call", body.clone()).await;
+    let ok = api.post("/api/admin/ingest", "t-call", body.clone()).await;
     assert_eq!(ok.status, 200, "{}", ok.text);
-    assert_eq!(ok.body["imported"]["Message"], 3);
+    assert_eq!(ok.body["imported"]["messages"], 3, "{}", ok.text);
     assert_eq!(ok.body["new_review_cases"], 0, "the call agrees with the reseller on everything");
     assert!(ok.body["captured_at"].is_null());
     // Idempotent replay returns the recorded answer; the same key with other text is a conflict.
-    let replay = api.post("t-call", body.clone()).await;
+    let replay = api.post("/api/admin/ingest", "t-call", body.clone()).await;
     assert_eq!((replay.status, replay.body.clone()), (200, ok.body.clone()));
-    let conflict = api.post("t-call", json!({"batch": "tourism_transcript", "text": transcript, "booking_ref": "BK-7004"})).await;
+    let conflict = api.post("/api/admin/ingest", "t-call", json!({"batch": "tourism_transcript", "text": transcript, "booking_ref": "BK-7004"})).await;
     assert_eq!(conflict.status, 409);
     // The read route reflects the call: BK-7001's pickup now has a third, agreeing claim, so the
     // field is still conflicted (the earlier chat said 19:00) and the message list has grown.
@@ -184,13 +192,13 @@ async fn reseller_tourism_ingest_and_read_route() {
     assert_eq!(p["claims"].as_array().unwrap().len(), 3, "{p}");
     let by_caller = p["claims"].as_array().unwrap().iter().find(|c| c["value"]["time"] == "18:30" && c["asserted_by"] != "reseller").unwrap();
     assert_eq!(by_caller["asserted_by"], "spk-2", "a name never reaches the graph");
-    assert_eq!(k["message_ids"].as_array().unwrap().len(), 7);
+    assert_eq!(k["message_ids"].as_array().unwrap().len(), 8);
     assert!(!after.text.contains("Yanan") && !after.text.contains("Good morning"));
 
     // A second call moves BK-7003's pickup: a new claim that conflicts with the reseller's page
     // value, so a review case opens for it.
     let later = "13/12/2026, 10:00 - BK-7003 customer: we will take the Borough Market food tasting, two of us, meeting us at London Bridge Station entrance on Monday at 11.\n";
-    let r2 = api.post("t-call-2", json!({"batch": "tourism_transcript", "text": later, "booking_ref": "BK-7003"})).await;
+    let r2 = api.post("/api/admin/ingest", "t-call-2", json!({"batch": "tourism_transcript", "text": later, "booking_ref": "BK-7003"})).await;
     assert_eq!(r2.status, 200, "{}", r2.text);
     assert_eq!(r2.body["new_review_cases"], 1);
     let after2 = api.get("/api/tourism/bookings").await;

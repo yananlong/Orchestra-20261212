@@ -2,6 +2,7 @@
 
 pub mod batches;
 pub mod capture;
+pub mod competitor;
 pub mod error;
 pub mod evidence;
 mod fixtures;

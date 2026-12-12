@@ -10,18 +10,21 @@
 //!   HTML and cross-checked against schema-based JSON extraction.
 //! - [`competitor`]: configured public competitor sources (bounded discovery,
 //!   then a fresh scrape of each listing).
+//! - [`catalogue`]: a competitor catalogue captured as one public JSON document.
 //! - [`freshness`]: the comparison freshness policy over acquisition intervals.
 //!
 //! Times: an acquisition is a conservative interval from request start to
 //! response receipt. Firecrawl does not return a trustworthy acquisition
 //! timestamp, so the interval is never marked exact.
 
+pub mod catalogue;
 pub mod client;
 pub mod competitor;
 pub mod freshness;
 pub mod html;
 pub mod portal;
 
+pub use catalogue::{CatalogueCapture, CatalogueOffer, CatalogueOutcome, CatalogueSource, FeesTaxes};
 pub use client::{FirecrawlClient, Format, ScrapeRequest, ScrapeResponse, TargetUrl};
 pub use competitor::{CompetitorSource, OfferObservation, SourceCapture, SourceOutcome};
 pub use freshness::{ComparisonPolicy, Eligibility, PortalFreshness};

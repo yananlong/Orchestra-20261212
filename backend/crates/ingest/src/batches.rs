@@ -1010,6 +1010,7 @@ pub async fn build_batch(
             add_tour_cases(&mut b);
         }
         BatchKind::TourismTranscript => return Err(IngestError::Batch("transcript batches are built by build_tourism_transcript_batch".into())),
+        BatchKind::CompetitorCatalogue => return Err(IngestError::Batch("competitor batches are built by build_competitor_batch".into())),
         BatchKind::Decision => return Err(IngestError::Batch("decision batches are built by the workflow".into())),
     }
     Ok(b.finish(kind, idempotency_key, captured_at, Value::Object(times)))
@@ -1044,7 +1045,7 @@ pub struct TourismTranscript<'a> {
 /// mutate other graph data. Unparseable text is `IngestError::Source`.
 pub fn build_tourism_transcript_batch(input: &TourismTranscript<'_>, prior: &[PriorClaim], idempotency_key: &str, ctx: &BatchContext<'_>) -> Result<StagedBatch, IngestError> {
     const MAX_BYTES: usize = 256 * 1024;
-    if input.text.as_bytes().len() > MAX_BYTES {
+    if input.text.len() > MAX_BYTES {
         return Err(IngestError::source("whatsapp_transcript", "transcript too large"));
     }
     let mut b = Builder::new(ctx);

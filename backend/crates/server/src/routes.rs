@@ -27,7 +27,7 @@ type Q = Query<HashMap<String, String>>;
 pub const TRANSCRIPT_BODY_LIMIT: usize = 256 * 1024 + 4096;
 
 pub fn build_app(st: AppState) -> Router {
-    let mut app = Router::new()
+    let app = Router::new()
         .route("/health", get(health))
         .route("/api/reviews", get(reviews))
         .route("/api/reviews/{id}", get(review))
@@ -50,10 +50,12 @@ pub fn build_app(st: AppState) -> Router {
     // Operator writes that carry transcript text may be larger than application bodies.
     let ingest_route = Router::new().route("/api/admin/ingest", post(ingest)).layer(axum::extract::DefaultBodyLimit::max(TRANSCRIPT_BODY_LIMIT));
     let mut app = app.merge(ingest_route);
-    // The static tourism front end (plain HTML/CSS/JS, no build step), under /catalogue/.
+    // The standalone competitor catalogue: static HTML pages generated on disk (no browser script), under /catalogue/.
     let site = st.settings.tourism_site.clone().filter(|d| d.join("index.html").exists());
     if let Some(d) = site {
-        app = app.route_service("/catalogue/{*file}", ServeDir::new(&d).fallback(ServeFile::new(d.join("index.html"))));
+        // ServeDir resolves the full request path, so nest it under the prefix. No fallback: a path that
+        // does not exist on disk is 404 (ServeDir itself serves index.html for "/catalogue/").
+        app = app.nest_service("/catalogue", ServeDir::new(&d));
     }
     let dist = st.settings.frontend_dist.clone().or_else(|| Some(std::path::PathBuf::from("frontend/dist")).filter(|p| p.join("index.html").exists()));
     if let Some(d) = dist.filter(|d| d.join("index.html").exists()) {
@@ -221,19 +223,13 @@ async fn tourism_bookings(State(st): State<AppState>, h: HeaderMap, Query(q): Q)
     .await)
 }
 
-/// Competitor capture is not part of this build: an honest empty comparison with the envelope.
+/// Our bookings against the captured public competitor offers, undercuts first (`competitors::read`).
 async fn competitors(State(st): State<AppState>, h: HeaderMap, Query(q): Q) -> Response {
     reply(async {
         operator(&st, &h)?;
         st.require_ready()?;
         let snap = q.get("snapshot").map(String::as_str);
-        let r = st.graph(snap).await?;
-        let (mut env, _) = st.envelope(snap, r.as_ref().map(|x| &x.1));
-        let o = env.as_object_mut().unwrap();
-        o.insert("offers".into(), json!([]));
-        o.insert("policy_version".into(), json!("v1"));
-        o.insert("reason".into(), json!("no_competitor_observations"));
-        Ok((StatusCode::OK, env))
+        Ok((StatusCode::OK, crate::competitors::read(&st, snap).await?))
     }
     .await)
 }

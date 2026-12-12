@@ -4,7 +4,15 @@
     {"po_ref": "PO2", "supplier": "S2", "order_key": "harbor:4472", "product": "guided-walk", "agreed_cents": 32000, "currency": "EUR", "issued_on": "2026-12-08"},
     {"po_ref": "PO3", "supplier": "S1", "order_key": "harbor:4473", "product": "shuttle", "agreed_cents": 35000, "currency": "EUR", "issued_on": "2026-12-09"},
     {"po_ref": "PO4", "supplier": "S2", "order_key": "harbor:4474", "product": "guided-walk", "agreed_cents": 25000, "currency": "EUR", "issued_on": "2026-12-09"},
-    {"po_ref": "PO5", "supplier": "S1", "order_key": "harbor:4475", "product": "shuttle", "agreed_cents": 50000, "currency": "EUR", "issued_on": "2026-12-09"}
+    {"po_ref": "PO5", "supplier": "S1", "order_key": "harbor:4475", "product": "shuttle", "agreed_cents": 50000, "currency": "EUR", "issued_on": "2026-12-09"},
+    {"po_ref": "PO6", "supplier": "S1", "order_key": "harbor:4476", "product": "airport-transfer", "agreed_cents": 62000, "currency": "EUR", "issued_on": "2026-12-05"},
+    {"po_ref": "PO7", "supplier": "S2", "order_key": "harbor:4477", "product": "guided-walk", "agreed_cents": 24000, "currency": "EUR", "issued_on": "2026-12-09"},
+    {"po_ref": "PO8", "supplier": "S1", "order_key": "harbor:4478", "product": "airport-transfer", "agreed_cents": 50000, "currency": "EUR", "issued_on": "2026-12-09"},
+    {"po_ref": "PO9", "supplier": "S2", "order_key": "harbor:4479", "product": "guided-walk", "agreed_cents": 38000, "currency": "EUR", "issued_on": "2026-12-10"},
+    {"po_ref": "PO10", "supplier": "S2", "order_key": "harbor:4480", "product": "guided-walk", "agreed_cents": 19000, "currency": "EUR", "issued_on": "2026-12-04"},
+    {"po_ref": "PO11", "supplier": "S1", "order_key": "harbor:4481", "product": "airport-transfer", "agreed_cents": 67000, "currency": "EUR", "issued_on": "2026-12-03"},
+    {"po_ref": "PO12", "supplier": "S2", "order_key": "harbor:4482", "product": "guided-walk", "agreed_cents": 31000, "currency": "EUR", "issued_on": "2026-12-10"},
+    {"po_ref": "PO13", "supplier": "S1", "order_key": "harbor:4483", "product": "airport-transfer", "agreed_cents": 44000, "currency": "EUR", "issued_on": "2026-12-05"}
   ],
   "invoices": [
     {"invoice_ref": "I2", "supplier": "S2", "po_ref": "PO2", "order_key": "harbor:4472", "currency": "EUR", "total_cents": 32000, "issued_on": "2026-12-11", "observed_at": null, "lines": []}

@@ -24,7 +24,7 @@ pub const SUPPLIER_CLARIFICATION_JSON: &str = include_str!("../fixtures/supplier
 pub const TOURISM_WHATSAPP_TXT: &str = include_str!("../fixtures/whatsapp_tourism.txt");
 pub const TOURISM_WA_EXPORT_ID: &str = "wa-export-tideline-2026-12";
 /// Message ids in export line order.
-pub const TOURISM_WA_IDS: [&str; 13] = ["wa-5", "wa-6", "wa-7", "wa-8", "wa-9", "wa-10", "wa-11", "wa-12", "wa-13", "wa-14", "wa-15", "wa-16", "wa-17"];
+pub const TOURISM_WA_IDS: [&str; 23] = ["wa-5", "wa-6", "wa-7", "wa-8", "wa-9", "wa-10", "wa-11", "wa-12", "wa-13", "wa-14", "wa-15", "wa-16", "wa-17", "wa-18", "wa-19", "wa-20", "wa-21", "wa-22", "wa-23", "wa-24", "wa-25", "wa-26", "wa-27"];
 pub const RESELLER_PLATFORM: &str = "tideline";
 /// The only pickup points a client chat may confirm (fixed synthetic vocabulary).
 /// Claim fields of a tour confirmation.
@@ -52,7 +52,7 @@ pub fn roster_role(alias: &str) -> Option<SenderRole> {
         // A chat account with no reviewed account-to-human mapping: a sales account, never staff.
         a if is_unmapped_account(a) => Some(SenderRole::SalesAgent),
         "S1" | "S2" => Some(SenderRole::Supplier),
-        "C1" | "C2" | "C3" | "C4" | "C5" => Some(SenderRole::Customer),
+        "C1" | "C2" | "C3" | "C4" | "C5" | "C6" | "C7" => Some(SenderRole::Customer),
         _ => None,
     }
 }
@@ -537,6 +537,8 @@ fn role_word(label: &str) -> Option<SenderRole> {
 /// `opts.speaker_roles`, a role word (`Agent`, `Caller`), or else the customer's. Text with no
 /// timestamped line at all is not a chat export and is rejected. Every line is kept as a message;
 /// confirmations are read by `tourism_fields` and a line that states none simply asserts nothing.
+type TranscriptBlocks<'a> = Vec<(usize, (Timestamp, String, String), Vec<&'a str>)>;
+
 pub fn parse_tourism_transcript_txt(text: &str, export: &WhatsAppExport, opts: &TranscriptOptions) -> Result<Vec<ParsedMessage>, IngestError> {
     const SRC: &str = "whatsapp";
     if export.timezone != "UTC" {
@@ -544,7 +546,7 @@ pub fn parse_tourism_transcript_txt(text: &str, export: &WhatsAppExport, opts: &
     }
     let lines: Vec<(usize, &str)> = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()).map(|(i, l)| (i + 1, l)).collect();
     // (header line number, header, body lines)
-    let mut blocks: Vec<(usize, (Timestamp, String, String), Vec<&str>)> = vec![];
+    let mut blocks: TranscriptBlocks = vec![];
     for (n, line) in &lines {
         match parse_wa_header(line, export.day_first_declared) {
             Ok(h) => blocks.push((*n, h, vec![line])),
@@ -873,7 +875,16 @@ fn pickup_location(t: &[String]) -> Option<String> {
             start = Some(i + 2);
             break;
         }
-        if w == "pick" && t.len() >= i + 1 && (i + 1..i + 4).take_while(|k| *k < t.len()).any(|k| lower(&t[k]) == "up" && at(k + 1)) {
+        // "meeting us at X", "meet at X", "meet us outside X".
+        if (w == "meeting" || w == "meet") && at(i + 1) {
+            start = Some(i + 2);
+            break;
+        }
+        if (w == "meeting" || w == "meet") && i + 2 < t.len() && ["us", "you", "them"].contains(&lower(&t[i + 1]).as_str()) && at(i + 2) {
+            start = Some(i + 3);
+            break;
+        }
+        if w == "pick" && t.len() > i && (i + 1..i + 4).take_while(|k| *k < t.len()).any(|k| lower(&t[k]) == "up" && at(k + 1)) {
             let k = (i + 1..i + 4).take_while(|k| *k < t.len()).find(|k| lower(&t[*k]) == "up" && at(k + 1))?;
             start = Some(k + 2);
             break;
@@ -891,7 +902,7 @@ fn pickup_location(t: &[String]) -> Option<String> {
         if DAY_NAMES.contains(&w.as_str())
             || ["tomorrow", "today", "on", "at", "from", "please", "then", "and", "that", "this", "is", "am", "pm", "half", "quarter", "noon"].contains(&w.as_str())
             || (w.chars().all(|c| c.is_ascii_digit()) && !w.is_empty())
-            || starts_clock(&t, i)
+            || starts_clock(t, i)
         {
             break;
         }
@@ -1324,7 +1335,7 @@ mod tests {
     #[test]
     fn procurement_files() {
         let b = parse_baseline_procurement(PROCUREMENT_BASELINE_JSON).unwrap();
-        assert_eq!(b.purchase_orders.len(), 5);
+        assert_eq!(b.purchase_orders.len(), 13);
         assert_eq!(b.invoices[0].invoice_ref, "I2");
         assert_eq!(b.unit_case.excerpts[0].locator, "M1-L:booking_created_on");
         assert_eq!(parse_invoices(INVOICE_I1_JSON).unwrap()[0].total_cents, 84000);

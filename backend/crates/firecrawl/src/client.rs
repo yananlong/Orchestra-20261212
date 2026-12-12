@@ -124,11 +124,19 @@ pub struct ScrapeRequest {
     pub target: TargetUrl,
     pub formats: Vec<Format>,
     pub timeout_ms: u64,
+    /// A non-HTML document (a catalogue's JSON data file): the body returned as
+    /// `rawHtml` is the evidence, and an `application/json` content type is accepted.
+    pub document: bool,
 }
 
 impl ScrapeRequest {
     pub fn new(target: TargetUrl, formats: Vec<Format>) -> Self {
-        Self { target, formats, timeout_ms: DEFAULT_TIMEOUT_MS }
+        Self { target, formats, timeout_ms: DEFAULT_TIMEOUT_MS, document: false }
+    }
+
+    /// A fresh scrape of a document, returning its raw body.
+    pub fn document(target: TargetUrl) -> Self {
+        Self { target, formats: vec![Format::RawHtml], timeout_ms: DEFAULT_TIMEOUT_MS, document: true }
     }
 }
 
@@ -284,6 +292,7 @@ impl FirecrawlClient {
         }
         if let Some(kind) = meta.get("contentType").and_then(Value::as_str)
             && !kind.starts_with("text/html")
+            && !(req.document && kind.starts_with("application/json"))
         {
             return Err(capture_err("invalid_capture", "source page is not HTML"));
         }

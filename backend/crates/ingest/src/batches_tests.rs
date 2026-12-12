@@ -60,7 +60,7 @@ async fn baseline_end_to_end_over_http() {
     let b = baseline_with(|_, h| h).await.unwrap();
     assert_eq!(b.kind, BatchKind::Baseline);
     let c = |k: &str| b.counts[k];
-    assert_eq!((c("orders"), c("bookings"), c("payments"), c("purchase_orders"), c("invoices"), c("messages")), (5, 5, 4, 5, 1, 6));
+    assert_eq!((c("orders"), c("bookings"), c("payments"), c("purchase_orders"), c("invoices"), c("messages")), (13, 13, 11, 13, 1, 6));
     assert_eq!(b.new_review_cases, 3);
     assert_eq!(b.captured_at, Some(t0()));
     assert_eq!(b.input_digest.len(), 64);
@@ -119,7 +119,7 @@ async fn baseline_end_to_end_over_http() {
     }
     assert_eq!(node(&b, "Message", "wa-3").props["kind"], Scalar::Str("quote".into()));
     assert_eq!(node(&b, "Message", "m22").props["kind"], Scalar::Str("receipt_confirmation".into()));
-    assert_eq!(labelled(&b, "Payment").len(), 4, "m21/m22 never create a receipt");
+    assert_eq!(labelled(&b, "Payment").len(), 11, "m21/m22 never create a receipt");
 
     // customers are tokenized
     let c1 = tokenize("Customer", "harbor", "C1", SECRET);
@@ -292,7 +292,7 @@ fn tourism_whatsapp_export_parses_on_the_standard_txt_parser() {
     use crate::sources::{LinkTier, parse_tourism_whatsapp_txt, tourism_whatsapp_export};
     use pecunia_core::domain::SenderRole;
     let msgs = parse_tourism_whatsapp_txt(crate::sources::TOURISM_WHATSAPP_TXT, &tourism_whatsapp_export()).unwrap();
-    assert_eq!(msgs.len(), 13);
+    assert_eq!(msgs.len(), 23);
     assert!(msgs.iter().all(|m| m.channel == "whatsapp"));
     // A voice-note transcript carries two confirmations in one message.
     let t = tourism(&msgs, "wa-7");
@@ -398,8 +398,8 @@ async fn reseller_tourism_batch_over_http() {
     assert_eq!(b.kind, BatchKind::ResellerTourism);
     assert_eq!(b.captured_at, Some(t0()));
     let c = |k: &str| b.counts[k];
-    assert_eq!((c("orders"), c("bookings"), c("messages")), (4, 4, 13));
-    assert_eq!(b.new_review_cases, 2);
+    assert_eq!((c("orders"), c("bookings"), c("messages")), (12, 12, 23));
+    assert_eq!(b.new_review_cases, 4);
     assert_eq!(labelled(&b, "TourProduct").len(), 8);
     assert_eq!(node(&b, "TourProduct", "tideline:T-02").props["price_cents"], Scalar::Int(5900));
     assert_eq!(node(&b, "TourProduct", "tideline:T-01").props["title"], Scalar::Str("Christmas Lights Evening Walking Tour".into()));
@@ -450,9 +450,9 @@ async fn reseller_tourism_batch_over_http() {
     let case = node(&b, "ReviewCase", "case:tour-BK-7001");
     assert_eq!(case.props["kind"], Scalar::Str("tour_confirmation_conflict".into()));
     let concerned: Vec<_> = b.edges.iter().filter(|e| e.rel == "CONCERNS" && e.src.key == "case:tour-BK-7001").map(|e| e.dst.key.clone()).collect();
-    assert_eq!(concerned, [p_cli.key.clone()]);
+    assert_eq!(concerned, std::slice::from_ref(&p_cli.key));
     assert!(node(&b, "ReviewCase", "case:tour-BK-7002").props["state"] == Scalar::Str("open".into()));
-    assert_eq!(labelled(&b, "ReviewCase").len(), 2);
+    assert_eq!(labelled(&b, "ReviewCase").len(), 4);
 
     // Re-running with everything known counts nothing new and re-emits no case.
     let mut cx = ctx();

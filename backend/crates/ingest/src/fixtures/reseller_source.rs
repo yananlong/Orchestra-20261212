@@ -44,7 +44,7 @@ pub struct TourBookingRow {
     pub booking_status: &'static str,
 }
 
-pub const TOUR_BOOKINGS: [TourBookingRow; 4] = [
+pub const TOUR_BOOKINGS: [TourBookingRow; 12] = [
     // Matches the client call: Christmas lights, four people, Strand Palace Hotel, Sunday 18:30.
     // The client chat confirms all of it but gives a different pickup time (genuine conflict).
     TourBookingRow {
@@ -88,6 +88,85 @@ pub const TOUR_BOOKINGS: [TourBookingRow; 4] = [
         pickup_point: None,
         pickup: None,
         price_cents: None,
+        booking_status: "awaiting_confirmation",
+    },
+    // Clean: the client confirms every field.
+    TourBookingRow {
+        booking_ref: "BK-7005",
+        customer_ref: "C6",
+        product_id: "T-03",
+        travellers: 3,
+        pickup_point: Some("Westminster Underground exit"),
+        pickup: Some(("2026-12-13", "10:00", "Europe/London")),
+        price_cents: Some(9600),
+        booking_status: "confirmed",
+    },
+    // The client call says three travellers (genuine party-size conflict).
+    TourBookingRow {
+        booking_ref: "BK-7006",
+        customer_ref: "C7",
+        product_id: "T-04",
+        travellers: 2,
+        pickup_point: Some("Victoria Coach Station"),
+        pickup: Some(("2026-12-14", "07:30", "Europe/London")),
+        price_cents: Some(19600),
+        booking_status: "confirmed",
+    },
+    // Clean: the client confirms every field.
+    TourBookingRow {
+        booking_ref: "BK-7007",
+        customer_ref: "C6",
+        product_id: "T-06",
+        travellers: 5,
+        pickup_point: Some("Aldgate Underground exit"),
+        pickup: Some(("2026-12-13", "20:00", "Europe/London")),
+        price_cents: Some(9000),
+        booking_status: "confirmed",
+    },
+    // Only the product is confirmed; the rest is outstanding.
+    TourBookingRow {
+        booking_ref: "BK-7008",
+        customer_ref: "C7",
+        product_id: "T-07",
+        travellers: 2,
+        pickup_point: Some("Greenwich Pier"),
+        pickup: Some(("2026-12-14", "10:30", "Europe/London")),
+        price_cents: Some(10400),
+        booking_status: "awaiting_confirmation",
+    },
+    // The client voice note gives 14:30 (genuine pickup-time conflict).
+    TourBookingRow {
+        booking_ref: "BK-7009",
+        customer_ref: "C4",
+        product_id: "T-08",
+        travellers: 4,
+        pickup_point: Some("Liverpool Street Station exit"),
+        pickup: Some(("2026-12-14", "14:00", "Europe/London")),
+        price_cents: Some(11200),
+        booking_status: "confirmed",
+    },
+    // Clean: confirmed on a call transcript.
+    TourBookingRow {
+        booking_ref: "BK-7010",
+        customer_ref: "C5",
+        product_id: "T-05",
+        travellers: 6,
+        pickup_point: Some("Borough Market, Cathedral Street entrance"),
+        pickup: Some(("2026-12-13", "12:00", "Europe/London")),
+        price_cents: Some(27000),
+        booking_status: "confirmed",
+    },
+    // No client chat at all: every field unconfirmed, pickup not yet chosen.
+    TourBookingRow { booking_ref: "BK-7011", customer_ref: "C6", product_id: "T-02", travellers: 2, pickup_point: None, pickup: None, price_cents: None, booking_status: "awaiting_confirmation" },
+    // No client chat at all: priced, pickup chosen on the reseller page but nothing confirmed.
+    TourBookingRow {
+        booking_ref: "BK-7012",
+        customer_ref: "C7",
+        product_id: "T-03",
+        travellers: 1,
+        pickup_point: Some("Westminster Underground exit"),
+        pickup: Some(("2026-12-13", "14:00", "Europe/London")),
+        price_cents: Some(3200),
         booking_status: "awaiting_confirmation",
     },
 ];

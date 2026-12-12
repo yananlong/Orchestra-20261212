@@ -119,3 +119,22 @@ Pickup claims: Claim `harbor:4471:pickup:<ev>` with field `pickup`, date/time/ti
 - `capture/tests.rs`: the mock serves only `/v2/scrape` (any other path gets 410 `ENDPOINT_REMOVED`,
   a request without the v2 `formats[].schema` gets 400) and extracts only the fields named in the sent
   schema. Added rejection cases `sourceURL` mismatch and `statusCode != 200`.
+
+## Call transcripts -> claims, and the competitor catalogue (latest scope)
+
+- `POST /api/admin/ingest {"batch":"tourism_transcript","text":"<chat export text>","booking_ref"?: "..","platform"?: "..","speakers"?: {"<label>": "customer"|"agent"}}`
+  (operator X-API-Key, `Idempotency-Key` required, body limit 256 KiB). `BatchKind::TourismTranscript`.
+  `sources::parse_tourism_transcript_txt` reads the SAME WhatsApp TXT shape as the fixture but leniently:
+  continuation lines, any speaker label (names become `spk-<n>` aliases, never the name), no "confirmed"
+  keyword needed, and natural wording: product id or a known tour title (case-insensitive, >= 60% of
+  title words), party size ("four of us", "2 people"), pickup ("pick us up at", "pickup at", "meeting us at"),
+  clock time with optional day/date (timezone default Europe/London). `booking_ref`/`platform` are the
+  defaults for lines naming none. A line that states nothing stays a Message without a Claim. 422 only
+  for text with no timestamped line. Claims are attached to bookings already in the graph; a value that
+  disagrees with an earlier claim makes the field `conflicted` and the booking `needs_review`.
+- Removed: the planned server-side `PECUNIA_TOURISM_STATE` store and competitor-offer graph nodes were
+  never wired and are not part of this build. The Lisbon "tideline" rows were replaced by London rows
+  (T-01 Christmas Lights Evening Walking Tour ... T-08; BK-7001 = Christmas Lights, 4 guests, Strand
+  Palace Hotel reception, 2026-12-13 18:30 Europe/London, Europe/London times, EUR cents).
+- The competitor catalogue is a static site only (`catalogue-site/`, see its README); nothing of it is
+  ingested. Our bookings stay on the operator side (`GET /api/tourism/bookings`).

@@ -10,8 +10,6 @@ use serde_json::Value;
 use super::parse::{Record, expected_label, parse_page};
 
 pub const PLATFORM: &str = "harbor";
-pub const ROWS_PER_PAGE: usize = 5;
-
 fn err(code: &str, detail: impl Into<String>) -> CaptureError {
     CaptureError { code: code.to_owned(), detail: detail.into() }
 }
@@ -119,8 +117,10 @@ pub fn validate_portal(caps: &HashMap<String, PageCapture>) -> Result<(), Captur
         if c.source_updated_at.is_none() || parsed.source_updated_at != c.source_updated_at {
             return Err(err("source_timestamp_missing", format!("visible source timestamp missing or inconsistent for {p}")));
         }
-        if c.records.len() != ROWS_PER_PAGE {
-            return Err(err("row_count", format!("{p} has {} rows, expected {ROWS_PER_PAGE}", c.records.len())));
+        // The pages declare no total row count, so any non-empty page is accepted; a page
+        // truncated relative to the others is refused below, where the order references are compared.
+        if c.records.is_empty() {
+            return Err(err("row_count", format!("{p} shows no rows")));
         }
         let want_offers = usize::from(p == "/merchant/orders");
         if c.reference_offers.len() != want_offers {
@@ -155,7 +155,16 @@ pub fn validate_portal(caps: &HashMap<String, PageCapture>) -> Result<(), Captur
     }
     let (om, bm, sm) = (&keys[0], &keys[1], &keys[2]);
     let oset: BTreeSet<&String> = om.keys().collect();
-    if oset != bm.keys().collect() || oset != sm.keys().collect() {
+    let bset: BTreeSet<&String> = bm.keys().collect();
+    let sset: BTreeSet<&String> = sm.keys().collect();
+    // Fewer order references on one page than on both others, and none missing from it that the
+    // others agree on, is a truncated page rather than disagreeing data.
+    for (p, set, first, second) in [("orders", &oset, &bset, &sset), ("bookings", &bset, &oset, &sset), ("settlements", &sset, &oset, &bset)] {
+        if set.len() < first.len() && set.len() < second.len() && set.is_subset(first) && set.is_subset(second) {
+            return Err(err("row_count", format!("{p} has {} rows, the other pages have {} and {}", set.len(), first.len(), second.len())));
+        }
+    }
+    if oset != bset || oset != sset {
         return Err(err("cross_page_disagreement", "order references differ between pages"));
     }
 

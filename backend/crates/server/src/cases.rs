@@ -211,13 +211,14 @@ pub fn case_detail(g: &Graph, c: &M) -> Value {
             let classes: std::collections::BTreeMap<String, String> = latest
                 .map(|d| list(d, "classes").iter().filter_map(|p| p.split_once('=').map(|(a, b)| (a.to_owned(), b.to_owned()))).collect())
                 .unwrap_or_default();
-            let items: Vec<Value> = affected
+            let lines: Vec<&M> = affected.iter().filter_map(|k| g.get("ServiceLine", k)).collect();
+            let items: Vec<Value> = lines
                 .iter()
-                .filter_map(|k| g.get("ServiceLine", k))
                 .map(|n| {
                     ev_ids.extend(s(n, "evidence_id").map(str::to_owned));
+                    let (suggested, reason) = suggest_class(&lines, n);
                     json!({"id": key(n), "service_label": s(n, "service"), "order_ref": s(n, "order_key").map(|o| order_ref(o).to_owned()), "source_id": s(n, "source_row_id"),
-                        "lineage": s(n, "lineage"), "approved_class": classes.get(key(n))})
+                        "lineage": s(n, "lineage"), "approved_class": classes.get(key(n)), "suggested": suggested, "suggested_reason": reason})
                 })
                 .collect();
             extra.insert("classification_items".into(), json!(items));
@@ -245,4 +246,28 @@ pub fn case_detail(g: &Graph, c: &M) -> Value {
     });
     v.as_object_mut().unwrap().extend(extra);
     v
+}
+
+/// A starting point for the operator, never a decision: rows that share a lineage are one fact
+/// seen twice (the first stays, the later copies are double entries); a row with its own lineage
+/// beside a repeated row of the same order is an add-on to it; anything else stands alone.
+fn suggest_class(lines: &[&M], n: &M) -> (&'static str, String) {
+    let same_lineage = |o: &&&M| s(o, "lineage").is_some() && s(o, "lineage") == s(n, "lineage");
+    let group: Vec<&&M> = lines.iter().filter(same_lineage).collect();
+    if group.len() > 1 {
+        let first = group.iter().map(|o| (s(o, "source_row_id").unwrap_or(""), key(o))).min();
+        return if first.is_some_and(|f| f.1 == key(n)) {
+            ("bundle_core", "Another row repeats this one's lineage, so this earliest row is the core that counts.".to_owned())
+        } else {
+            ("double_entry", "Same lineage as an earlier row: shared lineage is not a second confirmation, so this copy is excluded, not deleted.".to_owned())
+        };
+    }
+    let order_has_core = lines.iter().any(|o| {
+        key(o) != key(n) && s(o, "order_key") == s(n, "order_key") && lines.iter().filter(|p| s(p, "lineage") == s(o, "lineage")).count() > 1
+    });
+    if order_has_core {
+        ("bundle_addon", "Its own lineage, on an order whose core service is repeated: priced as an add-on to that bundle.".to_owned())
+    } else {
+        ("single", "Its own lineage and nothing else on the order repeats it: a stand-alone service.".to_owned())
+    }
 }

@@ -41,3 +41,7 @@ required-features = ["test-support"]
 name = "competitor_capture"
 path = "tests/competitor_capture.rs"
 required-features = ["test-support"]
+[[test]]
+name = "catalogue_capture"
+path = "tests/catalogue_capture.rs"
+required-features = ["test-support"]

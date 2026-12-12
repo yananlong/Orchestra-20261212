@@ -93,3 +93,27 @@ The bundled customer message m21 now carries a synthetic name, email, phone, a v
 - `/api/orders` now skips orders whose `platform` prop is not `harbor` (tourism bookings use `Order`/
   `Booking` labels with `tideline:` keys). `Graph` loads the `TourProduct` label.
 - Test: `tests/tourism.rs`.
+
+## Call transcripts and the static competitor catalogue (latest scope)
+
+- `POST /api/admin/ingest` accepts `{"batch":"tourism_transcript","text","booking_ref"?,"platform"?,"speakers"?}`
+  (`ingest_route::transcript_ingest`): operator auth, Idempotency-Key required (replay returns the
+  recorded answer, other body under the same key is 409), 256 KiB body limit, 400 when `text` rides on
+  another batch, 422 when the text has no timestamped line. Text and speaker names never reach the
+  response, logs or graph (speakers are `spk-<n>` aliases). Application routes take no transcript text.
+- `GET /api/tourism/bookings` unchanged: per booking `product`, `party_size`, `pickup_location`,
+  `pickup_time` with `state` (confirmed|unconfirmed|conflicted), `claims[]` and `message_ids`.
+- Static catalogue: `GET /catalogue/` (and any file under it) serves `catalogue-site/` through
+  `nest_service` + `ServeDir` when the directory has an `index.html`. `Settings::tourism_site`
+  (additive), env `PECUNIA_TOURISM_SITE=<dir>`, default `../catalogue-site` or `catalogue-site`.
+  Listing `/catalogue/`, detail `/catalogue/tour.html?id=<tour_id>`, data `/catalogue/data/catalogue.json`.
+- Removed: no server-side tourism state file, no catalogue data in the graph, nothing in `frontend/`.
+- Tests: `tests/tourism.rs` (portal, batch, transcript route incl. 401/400/422/replay/409, read route,
+  catalogue files).
+- Update: the catalogue no longer renders in the browser. `catalogue-site/tools/build_data.py` now also
+  writes 219 static pages (`index.html`, `listing/page-N.html`, `category/<slug>.html`,
+  `tours/<tour_id>.html`) with plain text and links; `tour.html` and `assets/app.js` were removed. The
+  server serves the folder from disk unchanged, so `http://127.0.0.1:8000/catalogue/` shows the new
+  pages without a restart. `tests/tourism.rs` checks the listing link and one tour page.
+- Review fixes: `/catalogue/` no longer falls back to the listing page, so unknown or stale paths are
+  404 (`nest_service` + `ServeDir` without a fallback; `tests/tourism.rs` checks three stale paths).

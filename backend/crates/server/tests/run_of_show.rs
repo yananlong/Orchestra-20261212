@@ -44,7 +44,7 @@ async fn run_of_show() {
     let r = api.ingest("k-baseline", "baseline").await;
     assert_eq!(r.status, 200, "{}", r.text);
     let snap_a = r.body["snapshot"].as_str().unwrap().to_owned();
-    assert_eq!(r.body["imported"], json!({"orders": 5, "bookings": 5, "payments": 4, "purchase_orders": 5, "invoices": 1, "messages": 6}));
+    assert_eq!(r.body["imported"], json!({"orders": 13, "bookings": 13, "payments": 11, "purchase_orders": 13, "invoices": 1, "messages": 6}));
     assert_eq!(r.body["new_review_cases"], 3);
     let a = api.get("/api/orders").await;
     assert_eq!(a.body["freshness"], "fresh");
@@ -297,6 +297,10 @@ async fn run_of_show() {
     // ---- 6. D-classification
     let dc = api.get("/api/reviews/classify-D").await;
     assert_eq!(dc.body["classification_items"].as_array().unwrap().len(), 4);
+    // The operator starts from a reasoned suggestion for every row (shared lineage is one fact, not two).
+    let sug: std::collections::BTreeMap<String, String> = dc.body["classification_items"].as_array().unwrap().iter().map(|i| (i["id"].as_str().unwrap().to_owned(), i["suggested"].as_str().unwrap().to_owned())).collect();
+    assert_eq!(sug, [("D-core", "bundle_core"), ("D-addon", "bundle_addon"), ("D-repeat", "double_entry"), ("D-single", "single")].map(|(a, b)| (a.to_owned(), b.to_owned())).into_iter().collect());
+    assert!(dc.body["classification_items"].as_array().unwrap().iter().all(|i| i["suggested_reason"].as_str().is_some_and(|r| !r.is_empty())));
     let rev = dc.body["case"]["dependency_revision"].as_str().unwrap().to_owned();
     let dev: Vec<String> = dc.body["evidence"].as_array().unwrap().iter().map(|e| e["evidence_id"].as_str().unwrap().to_owned()).collect();
     let cls = |m: Value| json!({"kind": "duplicate_bundle_classification", "classifications": m, "evidence_ids": dev, "rationale": "Reviewed lineage and content.", "dependency_revision": rev});

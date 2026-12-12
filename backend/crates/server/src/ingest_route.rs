@@ -116,6 +116,7 @@ pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
         "refresh" => BatchKind::Refresh,
         "reseller_tourism" => BatchKind::ResellerTourism,
         "tourism_transcript" => BatchKind::TourismTranscript,
+        "competitor_catalogue" => BatchKind::CompetitorCatalogue,
         // competitor_fixture / competitor_refresh are not implemented in this build.
         _ => return Err(ApiError::bad_request()),
     };
@@ -132,6 +133,10 @@ pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
     }
     if transcript {
         return transcript_ingest(st, &req, prev.as_deref(), idem).await;
+    }
+    // Public competitor catalogues: their own capture, batch and source health (never the portal's).
+    if kind == BatchKind::CompetitorCatalogue {
+        return crate::competitors::ingest(st, idem).await;
     }
     let portal = matches!(kind, BatchKind::Baseline | BatchKind::Refresh);
     let reseller = kind == BatchKind::ResellerTourism;
@@ -268,7 +273,7 @@ pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
 async fn transcript_ingest(st: &AppState, req: &Req, prev: Option<&Graph>, idem: &str) -> Reply {
     let Some(text) = req.text.as_deref().filter(|t| !t.trim().is_empty()) else { return Err(ApiError::bad_request()) };
     let default_order_key = default_order_key(req.platform.as_deref(), req.booking_ref.as_deref())?;
-    let speakers = req.speakers.iter().filter_map(|(k, v)| (k.len() <= 40 && matches!(v.as_str(), "customer" | "agent")).then(|| (k.clone(), v.clone()))).collect();
+    let speakers = req.speakers.iter().filter(|(k, v)| k.len() <= 40 && matches!(v.as_str(), "customer" | "agent")).map(|(k, v)| (k.clone(), v.clone())).collect();
     let now = st.clock.now();
     let mut ctx = BatchContext::new(now, format!("batch-{:02}", st.ledger.published().len() + 1), &st.settings.token_secret);
     ctx.evidence = Some(&st.evidence);

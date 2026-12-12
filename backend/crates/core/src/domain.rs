@@ -100,6 +100,9 @@ pub enum BatchKind {
     /// Operator-supplied tourism client chat transcript (WhatsApp-export text), parsed like the
     /// bundled export and published beside the reseller bookings already in the graph.
     TourismTranscript,
+    /// Public external competitor offers captured from the configured catalogue sources, with
+    /// their own provenance and source health. Never the portal refresh.
+    CompetitorCatalogue,
 }
 
 /// A validated set of sanitized mutations ready for one TuringDB Change.
