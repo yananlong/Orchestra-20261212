@@ -1036,6 +1036,7 @@ dependencies = [
  "pecunia-core",
  "pecunia-ingest",
  "pecunia-ledger",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",

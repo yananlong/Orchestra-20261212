@@ -4,6 +4,10 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[lib]
+name = "pecunia_server"
+path = "src/lib.rs"
+
 [[bin]]
 name = "pecunia"
 path = "src/main.rs"
@@ -29,3 +33,4 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+reqwest.workspace = true
