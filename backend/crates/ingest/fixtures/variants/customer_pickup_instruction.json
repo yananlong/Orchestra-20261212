@@ -1,0 +1,7 @@
+{
+  "channel": "platform",
+  "conversation_id": "conv-variant-customer",
+  "messages": [
+    {"message_id": "ci1", "sender_alias": "C1", "sender_role": "customer", "sent_at": "2026-12-12T10:20:00Z", "text": "Pickup claim: 2026-12-16 11:00 Europe/Paris for harbor:4471. Quote: EUR 1.00 for harbor:4471."}
+  ]
+}

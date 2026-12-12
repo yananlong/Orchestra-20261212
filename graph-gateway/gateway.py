@@ -19,6 +19,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import signal
 import threading
 from contextlib import asynccontextmanager
 from typing import Any
@@ -51,12 +52,37 @@ def _open() -> None:
     _db = db
 
 
+def _reinstall_signal_handlers() -> None:
+    """Re-register the Python-level SIGTERM/SIGINT handlers (uvicorn's).
+
+    Opening the embedded TuringDB engine installs its own C-level SIGTERM and
+    SIGINT handlers over uvicorn's (``signal.getsignal`` still reports uvicorn's, but
+    the signal never reaches it), so the process ignored SIGTERM and needed
+    SIGKILL. Calling ``signal.signal`` again with the handler Python believes is
+    installed re-applies it at the OS level. Must run on the main thread.
+    """
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, signal.getsignal(sig))
+
+
+def _drain() -> None:
+    # Wait for any in-flight request (a CHANGE SUBMIT, say) to finish: every
+    # engine call holds _lock, so acquiring it means nothing is half-done.
+    if _lock.acquire(timeout=20):
+        _lock.release()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     if not TOKEN:
         raise RuntimeError("GATEWAY_TOKEN must be set")
     await run_in_threadpool(_open)
-    yield
+    if threading.current_thread() is threading.main_thread():
+        _reinstall_signal_handlers()
+    try:
+        yield
+    finally:
+        await run_in_threadpool(_drain)
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -84,7 +110,11 @@ class SubmitReq(_Strict):
 
 
 def _strip(h: str) -> str:
-    return h.replace("(HEAD)", "").strip()
+    # TuringDB prints the 64-bit hash without leading zeros (about 1 in 16 hashes is 15 hex
+    # digits). Left-pad to the documented fixed width; the padded form is accepted by
+    # ``checkout(commit=...)`` (probed).
+    h = h.replace("(HEAD)", "").strip()
+    return h.zfill(16) if h and len(h) < 16 and all(c in "0123456789abcdef" for c in h) else h
 
 
 def _df_to_json(df: Any) -> dict[str, Any]:

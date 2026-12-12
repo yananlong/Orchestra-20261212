@@ -1,0 +1,12 @@
+{
+  "channel": "platform",
+  "conversation_id": "conv-variant-tiers",
+  "messages": [
+    {"message_id": "t1", "sender_alias": "A1", "sender_role": "sales_agent", "sent_at": "2026-12-12T10:01:00Z", "text": "Quote: EUR 1200.00 for harbor:4471."},
+    {"message_id": "t2", "sender_alias": "A2", "sender_role": "sales_agent", "sent_at": "2026-12-12T10:11:00Z", "text": "Receipt confirmed: R1 received."},
+    {"message_id": "t3", "sender_alias": "A1", "sender_role": "sales_agent", "sent_at": "2026-12-12T10:02:00Z", "text": "Quote: EUR 90.00 for harbor:9999."},
+    {"message_id": "t4", "sender_alias": "A3", "sender_role": "sales_agent", "sent_at": "2026-12-12T10:12:00Z", "text": "Adjustment: credit EUR 15.00 on harbor:4471."},
+    {"message_id": "t5", "sender_alias": "A1", "sender_role": "sales_agent", "sent_at": "2026-12-12T10:03:00Z", "text": "Quote: EUR 700.00 for booking 4471."},
+    {"message_id": "t6", "sender_alias": "A2", "sender_role": "sales_agent", "sent_at": "2026-12-12T10:04:00Z", "text": "Quote: EUR 700.00 for harbor:4473 or harbor:4475."}
+  ]
+}

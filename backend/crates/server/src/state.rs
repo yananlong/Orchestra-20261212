@@ -34,6 +34,8 @@ pub struct Inner {
     /// Base URL the portal capture fetches from (this server's own origin unless a test overrides it).
     pub capture_base: RwLock<String>,
     rate: Mutex<VecDeque<Instant>>,
+    /// Voice calls per rolling minute (120; `PECUNIA_VOICE_RATE_LIMIT` overrides it for local measurement only).
+    rate_limit: usize,
     pub booking_events: Mutex<VecDeque<Value>>,
 }
 
@@ -54,6 +56,7 @@ pub async fn build_state(settings: Settings, gateway: GatewayClient, clock: Arc<
         write_lock: tokio::sync::Mutex::new(()),
         link_lock: tokio::sync::Mutex::new(()),
         rate: Mutex::new(VecDeque::new()),
+        rate_limit: std::env::var("PECUNIA_VOICE_RATE_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(120),
         booking_events: Mutex::new(VecDeque::new()),
     });
     // A restored failed, unknown or half-finished portal refresh fences every link before readiness.
@@ -117,7 +120,7 @@ impl Inner {
         while q.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(60)) {
             q.pop_front();
         }
-        if q.len() >= 120 {
+        if q.len() >= self.rate_limit {
             return false;
         }
         q.push_back(now);

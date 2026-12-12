@@ -382,3 +382,35 @@ async fn health_write_failure_fails_closed() {
     let j2 = pecunia_ledger::HealthJournal::restore(&path, std::slice::from_ref(&p), &*clock(11, 3)).unwrap();
     assert!(j2.integrity_ok());
 }
+
+#[tokio::test]
+async fn gateway_group_stops_on_sigterm_and_on_drop() {
+    use pecunia_ledger::testing::group_alive;
+    let mut gw = spawn_gateway();
+    let pg = gw.pgid().unwrap();
+    assert!(group_alive(pg));
+    let t = std::time::Instant::now();
+    assert!(gw.stop_graceful(std::time::Duration::from_secs(8)), "gateway ignored SIGTERM");
+    assert!(t.elapsed() < std::time::Duration::from_secs(8));
+    assert!(!group_alive(pg), "uv/python left running after SIGTERM");
+
+    let gw2 = spawn_gateway();
+    let pg2 = gw2.pgid().unwrap();
+    drop(gw2);
+    assert!(!group_alive(pg2), "uv/python left running after drop");
+}
+
+#[test]
+fn parallel_spawns_never_cross_wires() {
+    // Each spawn has its own token and readiness is authenticated, so a port collision
+    // between concurrent spawns cannot make one test talk to another test's gateway.
+    let hs: Vec<_> = (0..4).map(|_| std::thread::spawn(spawn_gateway)).collect();
+    let gws: Vec<_> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+    let mut tokens: Vec<_> = gws.iter().map(|g| g.token.clone()).collect();
+    let mut urls: Vec<_> = gws.iter().map(|g| g.base_url.clone()).collect();
+    tokens.sort();
+    tokens.dedup();
+    urls.sort();
+    urls.dedup();
+    assert_eq!((tokens.len(), urls.len()), (4, 4));
+}

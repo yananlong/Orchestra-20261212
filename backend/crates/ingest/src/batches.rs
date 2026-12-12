@@ -370,10 +370,22 @@ fn add_messages(b: &mut Builder, msgs: &[ParsedMessage]) -> Result<(), IngestErr
             pecunia_core::domain::TimePrecision::Minute => "minute",
             pecunia_core::domain::TimePrecision::Date => "date",
         };
-        let ev = b.evidence(src_type, &m.locator, m.raw.as_bytes(), m.message.sent_at.map(iso), precision, vec![("lineage", s(m.message.lineage.clone()))])?;
+        // An explicit key naming no known order is UNMATCHED and attaches to nothing.
+        let order_here = m.message.order_key.clone().filter(|k| b.orders.contains(k));
+        let tier = match (m.link_tier, &order_here) {
+            (sources::LinkTier::ExactOrderLevel, None) => sources::LinkTier::Unmatched,
+            (t, _) => t,
+        };
+        let ev = b.evidence(
+            src_type,
+            &m.locator,
+            m.raw.as_bytes(),
+            m.message.sent_at.map(iso),
+            precision,
+            vec![("lineage", s(m.message.lineage.clone())), ("link_tier", s(tier.as_str()))],
+        )?;
         ev_of.insert(m.message.message_id.clone(), ev.clone());
         let id = m.message.message_id.clone();
-        let order_here = m.message.order_key.clone().filter(|k| b.orders.contains(k));
         b.node(
             "Message",
             &id,
@@ -385,6 +397,8 @@ fn add_messages(b: &mut Builder, msgs: &[ParsedMessage]) -> Result<(), IngestErr
                 ("sent_at", m.message.sent_at.map(iso).into()),
                 ("precision", s(precision)),
                 ("lineage", s(m.message.lineage.clone())),
+                ("link_tier", s(tier.as_str())),
+                ("mapped_staff", Scalar::Bool(m.message.sender_role != pecunia_core::domain::SenderRole::SalesAgent || !sources::is_unmapped_account(&m.message.sender_alias))),
                 ("channel", s(m.channel.clone())),
                 ("source_key", s(m.source_key.clone())),
                 ("receipt_ref", m.receipt_ref.clone().into()),
@@ -734,6 +748,17 @@ pub async fn build_batch(
         BatchKind::Decision => return Err(IngestError::Batch("decision batches are built by the workflow".into())),
     }
     Ok(b.finish(kind, idempotency_key, captured_at, Value::Object(times)))
+}
+
+/// Chat-only batch over already parsed messages and a set of known order keys (for example
+/// `harbor:4471`). Used by the acceptance tests to run synthetic chat variants through the same
+/// message-to-graph code as the baseline without the portal.
+#[doc(hidden)]
+pub fn build_chat_variant(msgs: &[ParsedMessage], known_orders: &[&str], idempotency_key: &str, ctx: &BatchContext<'_>) -> Result<StagedBatch, IngestError> {
+    let mut b = Builder::new(ctx);
+    b.orders.extend(known_orders.iter().map(|k| (*k).to_owned()));
+    add_messages(&mut b, msgs)?;
+    Ok(b.finish(BatchKind::Refresh, idempotency_key, None, json!({})))
 }
 
 /// Seed a pickup conflict case for every order whose portal and chat pickup claims differ.

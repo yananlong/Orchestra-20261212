@@ -67,3 +67,82 @@ def test_bad_cypher_is_400(client):
     r = client.post("/v1/query", json={"cypher": "MATCH ((("}, headers=H)
     assert r.status_code == 400
     assert r.json()["detail"]["error"] == "graph_error"
+
+
+# --- shutdown -------------------------------------------------------------------------
+# The embedded TuringDB engine installs its own C-level SIGTERM/SIGINT handlers over
+# uvicorn's, so before the fix SIGTERM was swallowed and only SIGKILL stopped the process.
+
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+
+
+def _spawn(data_dir, port):
+    env = dict(os.environ, GATEWAY_TOKEN="t", GATEWAY_DATA_DIR=str(data_dir))
+    p = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "gateway:app", "--host", "127.0.0.1", "--port", str(port)],
+        cwd=Path(__file__).parent, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        assert p.poll() is None, "gateway exited during startup"
+        try:
+            if httpx.get(f"http://127.0.0.1:{port}/v1/health", timeout=1).json()["ready"]:
+                return p
+        except Exception:  # noqa: BLE001
+            time.sleep(0.2)
+    p.kill()
+    raise AssertionError("gateway did not become ready")
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+def test_signal_exits_promptly_and_committed_data_survives(tmp_path, sig):
+    data = tmp_path / "graph"
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    p = _spawn(data, port)
+    try:
+        ch = httpx.post(f"{base}/v1/change/new", headers=H).json()["change"]
+        for cy in ("CREATE (:Kept {key: 'k1', n: 7})", "COMMIT"):
+            assert httpx.post(f"{base}/v1/query", json={"cypher": cy, "change": ch}, headers=H).status_code == 200
+        assert httpx.post(f"{base}/v1/change/submit", json={"change": ch}, headers=H).status_code == 200
+        t = time.time()
+        p.send_signal(sig)
+        p.wait(timeout=8)  # raises TimeoutExpired if the signal is swallowed
+        assert time.time() - t < 8
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    port2 = _free_port()
+    p2 = _spawn(data, port2)
+    try:
+        r = httpx.post(f"http://127.0.0.1:{port2}/v1/query", json={"cypher": "MATCH (k:Kept) RETURN k.key, k.n"}, headers=H)
+        assert r.json()["rows"] == [["k1", 7]]
+    finally:
+        p2.terminate()
+        p2.wait(timeout=8)
+
+
+def test_commit_hashes_are_fixed_width_and_readable(client):
+    # TuringDB drops leading zeros from the hash (1 in 16); the gateway pads to 16 hex digits.
+    first = None
+    for i in range(40):
+        ch = client.post("/v1/change/new", headers=H).json()["change"]
+        q(client, "CREATE (:HashProbe {key: $k})", {"k": f"h{i}"}, change=ch)
+        head = client.post("/v1/change/submit", json={"change": ch}, headers=H).json()["head"]
+        assert len(head) == 16 and all(c in "0123456789abcdef" for c in head), head
+        first = first or head
+    assert q(client, "MATCH (n:HashProbe) RETURN count(n)", commit=first)["rows"] == [[1]]

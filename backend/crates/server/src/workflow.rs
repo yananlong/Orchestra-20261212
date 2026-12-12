@@ -258,6 +258,16 @@ pub async fn decide(st: &AppState, actor: &str, idem: &str, cid: &str, body: &By
     if dep != case_rev(&g, c) {
         return Err(ApiError::stale());
     }
+    // A decision consumes the revision it was made against: a second decision of the same kind
+    // (and line) on the same revision lost the race and is stale. Re-deciding needs a relevant
+    // change, which moves the revision.
+    let line_of = match &req {
+        Req::IdentityMapping { line_id, .. } => line_id.as_str(),
+        _ => "",
+    };
+    if case_decisions(&g, &id).iter().any(|d| s(d, "kind") == Some(kind) && s(d, "dependency_revision") == Some(dep) && s(d, "line_id").unwrap_or("") == line_of) {
+        return Err(ApiError::stale());
+    }
     let version = case_decisions(&g, &id).len() as i64 + 1;
     let dkey = format!("dec-{id}-{version}");
     let now = st.clock.now().to_rfc3339();

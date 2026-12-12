@@ -1,0 +1,7 @@
+{
+  "channel": "platform",
+  "conversation_id": "conv-variant-unmapped",
+  "messages": [
+    {"message_id": "um1", "sender_alias": "U9", "sender_role": "sales_agent", "sent_at": "2026-12-12T10:06:00Z", "text": "Quote: EUR 1300.00 for harbor:4471."}
+  ]
+}
