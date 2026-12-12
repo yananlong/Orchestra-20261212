@@ -84,9 +84,7 @@ async fn client_call_on_4471_shows_on_the_order_and_the_case() {
     assert_eq!(case.body["case"]["title"], "Pickup conflict, booking 4471: London Christmas Markets Walking Tour");
     assert_eq!(case.body["case"]["source"], "Merchant portal, supplier chat and client call");
     assert_eq!(case.body["case"]["state"], "open");
-    let products = claims(&case.body["claims"], "product");
-    assert_eq!(products.len(), 1, "the booked tour, before any client statement about it");
-    assert_eq!((products[0]["value"].clone(), products[0]["source_label"].clone()), (json!("London Christmas Markets Walking Tour"), json!("Merchant portal")));
+    assert!(claims(&case.body["claims"], "product").is_empty(), "the booked tour is in the title, not a claim to decide");
     assert_eq!(claims(&case.body["claims"], "pickup").len(), 3);
     assert_eq!(claims(&case.body["claims"], "pickup_location").len(), 1);
 

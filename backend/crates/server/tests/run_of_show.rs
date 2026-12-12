@@ -81,9 +81,8 @@ async fn run_of_show() {
     assert_eq!(sources.iter().find(|s| s["source_id"] == "portal").unwrap()["freshness"], "fresh");
     let pk = api.get("/api/reviews/pickup-4471").await;
     let pk_claims = pk.body["claims"].as_array().unwrap();
-    assert_eq!(pk_claims.len(), 3, "the two pickup claims and the tour the portal books");
-    let product = pk_claims.iter().find(|c| c["field"] == "product").expect("the booked tour beside the pickup claims");
-    assert_eq!((product["value"].as_str(), product["source_label"].as_str(), product["state"].as_str()), (Some("London Christmas Markets Walking Tour"), Some("Merchant portal"), Some("booked")));
+    assert_eq!(pk_claims.len(), 2, "only the two pickup times are decided; the tour is in the title");
+    assert!(pk_claims.iter().all(|c| c["field"] == "pickup"), "{pk_claims:?}");
     let m1 = api.get("/api/reviews/unit-M1").await;
     assert_eq!(m1.body["claims"].as_array().unwrap().len(), 2);
 
@@ -197,9 +196,9 @@ async fn run_of_show() {
     assert_eq!((v.status, v.body["pickup"]["state"].as_str()), (200, Some("unconfirmed")));
     assert_eq!(v.body["balance_cents"], 30000);
     let pk2 = api.get("/api/reviews/pickup-4471").await;
-    // Three pickup claims (the new 10:15 observation among them) and the tour the portal books.
+    // Three pickup claims (the new 10:15 observation among them) and nothing else to decide.
     assert_eq!(pk2.body["claims"].as_array().unwrap().iter().filter(|c| c["field"] == "pickup").count(), 3);
-    assert_eq!(pk2.body["claims"].as_array().unwrap().len(), 4);
+    assert_eq!(pk2.body["claims"].as_array().unwrap().len(), 3);
     assert_eq!(pk2.body["decision"]["stale"], true);
     assert_ne!(pk2.body["case"]["dependency_revision"], rev.as_str());
     let stale = api.post("/api/reviews/pickup-4471/decision", "k-p2", body(&rev, &cev)).await;
@@ -362,8 +361,8 @@ async fn run_of_show() {
     assert!(raw.contains("Mireille") && raw.contains("Ignore previous instructions"));
     let sealed = std::fs::read(dir.path().join("evidence").join(format!("{m21_ev}.bin"))).unwrap();
     assert!(!String::from_utf8_lossy(&sealed).contains("Mireille"), "evidence at rest is encrypted");
-    // The instruction was inert: only the portal's and the supplier's claims (plus the later portal change and the booked tour) exist.
-    assert_eq!(api.get("/api/reviews/pickup-4471").await.body["claims"].as_array().unwrap().len(), 4);
+    // The instruction was inert: only the portal's and the supplier's claims (plus the later portal change) exist.
+    assert_eq!(api.get("/api/reviews/pickup-4471").await.body["claims"].as_array().unwrap().len(), 3);
     for line in pecunia_ingest::sources::WHATSAPP_TXT.lines() {
         if let Some(body) = line.rsplit(": ").next().filter(|b| b.len() >= 12 && *b != line) {
             assert!(!haystack.contains(body), "raw chat body leaked: {body}");

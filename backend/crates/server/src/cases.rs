@@ -220,11 +220,6 @@ pub fn case_detail(g: &Graph, c: &M) -> Value {
                 }));
                 ev_ids.push(p.ev.clone());
             }
-            // The tour the portal books, beside whatever the client said about it.
-            if let Some(p) = booking_product(g, &okey) {
-                let ev = g.get("Booking", &format!("{okey}:booking")).and_then(|b| s(b, "evidence_id"));
-                claims.push(json!({"claim_id": format!("portal-product-{}", order_ref(&okey)), "field": "product", "value": p, "source_label": "Merchant portal", "evidence_ids": ev.iter().collect::<Vec<&&str>>(), "freshness": null, "state": "booked"}));
-            }
             // Other values the client stated on the call (tour, party size, pickup place).
             for cl in g.all("Claim").into_iter().filter(|x| s(x, "subject") == Some(okey.as_str()) && s(x, "origin") == Some(pecunia_ingest::call::ORIGIN) && s(x, "field") != Some("pickup")) {
                 claims.push(json!({"claim_id": key(cl), "field": s(cl, "field"), "value": s(cl, "value"), "source_label": "Client call", "evidence_ids": [s(cl, "evidence_id")], "freshness": null, "state": "unconfirmed",
