@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 //! Test harness: a real graph gateway, a real server on a local port and a controllable portal.
 
+use std::path::PathBuf;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -68,6 +69,11 @@ impl Server {
 }
 
 pub async fn start(gw: GatewayClient, data_dir: &Path, clock: Arc<FrozenClock>) -> Server {
+    start_with(gw, data_dir, clock, |_| {}).await
+}
+
+/// `start` with the settings adjusted (for example a competitor configuration file).
+pub async fn start_with(gw: GatewayClient, data_dir: &Path, clock: Arc<FrozenClock>, adjust: impl FnOnce(&mut Settings)) -> Server {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     let settings = Settings {
@@ -82,10 +88,14 @@ pub async fn start(gw: GatewayClient, data_dir: &Path, clock: Arc<FrozenClock>) 
         firecrawl_key: None,
         demo_codes: BTreeMap::from([("4471".to_owned(), CODE.to_owned()), ("4472".to_owned(), "654321".to_owned())]),
         frontend_dist: None,
+        tourism_site: Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../catalogue-site")),
+        competitor_config: None,
         gateway_url: None,
         gateway_token: None,
         eval_date: "2026-12-12".parse().unwrap(),
     };
+    let mut settings = settings;
+    adjust(&mut settings);
     let clock: Arc<dyn Clock> = clock;
     let state = build_state(settings, gw, clock).await.expect("state");
     let app = build_app(state.clone());

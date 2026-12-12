@@ -44,7 +44,7 @@ async fn run_of_show() {
     let r = api.ingest("k-baseline", "baseline").await;
     assert_eq!(r.status, 200, "{}", r.text);
     let snap_a = r.body["snapshot"].as_str().unwrap().to_owned();
-    assert_eq!(r.body["imported"], json!({"orders": 5, "bookings": 5, "payments": 4, "purchase_orders": 5, "invoices": 1, "messages": 6}));
+    assert_eq!(r.body["imported"], json!({"orders": 13, "bookings": 13, "payments": 11, "purchase_orders": 13, "invoices": 1, "messages": 6}));
     assert_eq!(r.body["new_review_cases"], 3);
     let a = api.get("/api/orders").await;
     assert_eq!(a.body["freshness"], "fresh");
@@ -80,7 +80,9 @@ async fn run_of_show() {
     let sources = rv.body["sources"].as_array().unwrap();
     assert_eq!(sources.iter().find(|s| s["source_id"] == "portal").unwrap()["freshness"], "fresh");
     let pk = api.get("/api/reviews/pickup-4471").await;
-    assert_eq!(pk.body["claims"].as_array().unwrap().len(), 2);
+    let pk_claims = pk.body["claims"].as_array().unwrap();
+    assert_eq!(pk_claims.len(), 2, "only the two pickup times are decided; the tour is in the title");
+    assert!(pk_claims.iter().all(|c| c["field"] == "pickup"), "{pk_claims:?}");
     let m1 = api.get("/api/reviews/unit-M1").await;
     assert_eq!(m1.body["claims"].as_array().unwrap().len(), 2);
 
@@ -168,14 +170,14 @@ async fn run_of_show() {
     let pk = api.get("/api/reviews/pickup-4471").await;
     let rev = pk.body["case"]["dependency_revision"].as_str().unwrap().to_owned();
     let cev: Vec<String> = pk.body["claims"].as_array().unwrap().iter().flat_map(|c| ids(&c["evidence_ids"])).collect();
-    let body = |rev: &str, cited: &[String]| json!({"kind": "pickup_resolution", "approved_value": {"date": "2026-12-15", "time": "09:30", "timezone": "Europe/Paris"}, "evidence_ids": cited, "rationale": "Reviewed both claims and accepted the supplier time.", "dependency_revision": rev});
+    let body = |rev: &str, cited: &[String]| json!({"kind": "pickup_resolution", "approved_value": {"date": "2026-12-15", "time": "09:30", "timezone": "Europe/London"}, "evidence_ids": cited, "rationale": "Reviewed both claims and accepted the supplier time.", "dependency_revision": rev});
     // Both claims must be cited.
     assert_eq!(api.post("/api/reviews/pickup-4471/decision", "k-p0", body(&rev, &cev[..1])).await.status, 400);
     let dec = api.post("/api/reviews/pickup-4471/decision", "k-p1", body(&rev, &cev)).await;
     assert_eq!(dec.status, 200, "{}", dec.text);
-    assert_eq!(dec.body["approved_value"], json!({"date": "2026-12-15", "time": "09:30", "timezone": "Europe/Paris"}));
+    assert_eq!(dec.body["approved_value"], json!({"date": "2026-12-15", "time": "09:30", "timezone": "Europe/London"}));
     let v = api.voice_booking("4471", CODE).await;
-    assert_eq!(v.body["pickup"], json!({"state": "verified", "date": "2026-12-15", "time": "09:30", "timezone": "Europe/Paris"}));
+    assert_eq!(v.body["pickup"], json!({"state": "verified", "date": "2026-12-15", "time": "09:30", "timezone": "Europe/London"}));
     // Unrelated change: the link and the I1 dispute are untouched.
     assert_eq!(api.send("GET", &path, None, None, None, false).await.status, 200);
     assert_eq!(api.get("/api/reviews/invoice-I1").await.body["case"]["state"], "open");
@@ -194,6 +196,8 @@ async fn run_of_show() {
     assert_eq!((v.status, v.body["pickup"]["state"].as_str()), (200, Some("unconfirmed")));
     assert_eq!(v.body["balance_cents"], 30000);
     let pk2 = api.get("/api/reviews/pickup-4471").await;
+    // Three pickup claims (the new 10:15 observation among them) and nothing else to decide.
+    assert_eq!(pk2.body["claims"].as_array().unwrap().iter().filter(|c| c["field"] == "pickup").count(), 3);
     assert_eq!(pk2.body["claims"].as_array().unwrap().len(), 3);
     assert_eq!(pk2.body["decision"]["stale"], true);
     assert_ne!(pk2.body["case"]["dependency_revision"], rev.as_str());
@@ -297,6 +301,10 @@ async fn run_of_show() {
     // ---- 6. D-classification
     let dc = api.get("/api/reviews/classify-D").await;
     assert_eq!(dc.body["classification_items"].as_array().unwrap().len(), 4);
+    // The operator starts from a reasoned suggestion for every row (shared lineage is one fact, not two).
+    let sug: std::collections::BTreeMap<String, String> = dc.body["classification_items"].as_array().unwrap().iter().map(|i| (i["id"].as_str().unwrap().to_owned(), i["suggested"].as_str().unwrap().to_owned())).collect();
+    assert_eq!(sug, [("D-core", "bundle_core"), ("D-addon", "bundle_addon"), ("D-repeat", "double_entry"), ("D-single", "single")].map(|(a, b)| (a.to_owned(), b.to_owned())).into_iter().collect());
+    assert!(dc.body["classification_items"].as_array().unwrap().iter().all(|i| i["suggested_reason"].as_str().is_some_and(|r| !r.is_empty())));
     let rev = dc.body["case"]["dependency_revision"].as_str().unwrap().to_owned();
     let dev: Vec<String> = dc.body["evidence"].as_array().unwrap().iter().map(|e| e["evidence_id"].as_str().unwrap().to_owned()).collect();
     let cls = |m: Value| json!({"kind": "duplicate_bundle_classification", "classifications": m, "evidence_ids": dev, "rationale": "Reviewed lineage and content.", "dependency_revision": rev});

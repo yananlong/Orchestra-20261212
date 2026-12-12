@@ -3,7 +3,7 @@ import { api } from '../api/client';
 import { useLoad } from '../lib/hooks';
 import { formatMoney } from '../lib/format';
 
-/** The customer-facing landing: exactly three pieces of content, no controls, no tracking. */
+/** The customer-facing landing: exactly three pieces of content (title, labelled amount, no-money line), no controls, no tracking. */
 export function TestPayPage() {
   const { token = '' } = useParams();
   const { data, error, loading } = useLoad(() => api.testPay(token), [token]);
@@ -18,8 +18,10 @@ export function TestPayPage() {
   return (
     <main className="testpay">
       <h1>Test payment</h1>
-      <p className="testpay-amount">{formatMoney(data.amount_cents)}</p>
-      <p>No money will move</p>
+      <p className="testpay-amount">
+        <span className="testpay-label">Amount: </span>{formatMoney(data.amount_cents)}
+      </p>
+      <p>No money will move.</p>
     </main>
   );
 }

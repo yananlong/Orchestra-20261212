@@ -8,12 +8,14 @@ use pecunia_core::domain::{CaptureError, CaptureProvider, PORTAL_PATHS, PageCapt
 
 mod firecrawl;
 pub mod parse;
+mod platform_api;
 mod simulated;
 mod validate;
 
 pub use firecrawl::FirecrawlCapture;
+pub use platform_api::{DEFAULT_PLATFORM_KEY, PlatformApiCapture, api_path};
 pub use simulated::SimulatedCapture;
-pub use validate::validate_portal;
+pub use validate::{validate_api_page, validate_portal};
 
 pub type CaptureFuture<'a> = Pin<Box<dyn Future<Output = Result<PageCapture, CaptureError>> + Send + 'a>>;
 
@@ -38,7 +40,7 @@ pub(crate) fn cap_err(code: &str, detail: impl Into<String>) -> CaptureError {
 }
 
 pub(crate) fn check_path(path: &str) -> Result<(), CaptureError> {
-    if PORTAL_PATHS.contains(&path) { Ok(()) } else { Err(cap_err("path_not_allowed", "only the fixed portal paths may be captured")) }
+    if PORTAL_PATHS.contains(&path) || pecunia_core::domain::RESELLER_PATHS.contains(&path) { Ok(()) } else { Err(cap_err("path_not_allowed", "only the fixed portal paths may be captured")) }
 }
 
 /// Replays already captured pages (used to re-run a batch deterministically, and in tests).
@@ -58,3 +60,5 @@ impl CaptureAdapter for ReplayCapture {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod platform_api_tests;

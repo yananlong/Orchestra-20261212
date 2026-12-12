@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::SecondsFormat;
 use pecunia_core::domain::{
-    BatchKind, Edge, Node, NodeRef, PORTAL_PATHS, PageCapture, Props, Scalar, StagedBatch, Timestamp,
+    BatchKind, Edge, Node, NodeRef, PORTAL_PATHS, PageCapture, Props, RESELLER_PATHS, Scalar, StagedBatch, Timestamp,
 };
 use serde_json::{Value, json};
 
@@ -44,6 +44,13 @@ fn props(pairs: Vec<(&str, Scalar)>) -> Props {
 
 fn s(v: impl Into<String>) -> Scalar {
     Scalar::Str(v.into())
+}
+
+fn s_prop<'a>(n: &'a Node, k: &str) -> Option<&'a str> {
+    match n.props.get(k) {
+        Some(Scalar::Str(v)) => Some(v),
+        _ => None,
+    }
 }
 
 fn nref(label: &str, key: &str) -> NodeRef {
@@ -143,6 +150,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 nref("Supplier", alias)
             }
             Some(pecunia_core::domain::SenderRole::Customer) => self.customer(alias),
+            _ if sources::is_transcript_speaker(alias) => self.customer(alias),
             _ => {
                 self.node("SalesAgent", alias, props(vec![("alias", s(alias))]));
                 nref("SalesAgent", alias)
@@ -194,6 +202,15 @@ impl<'a, 'b> Builder<'a, 'b> {
 
 fn sv(r: &serde_json::Map<String, Value>, k: &str) -> Option<String> {
     r.get(k).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// A text field, or an integer field rendered as text (the HTML page shows travellers as text, the API as a number).
+fn nv(r: &serde_json::Map<String, Value>, k: &str) -> Option<String> {
+    match r.get(k)? {
+        Value::String(x) => Some(x.clone()),
+        Value::Number(n) => n.as_i64().map(|i| i.to_string()),
+        _ => None,
+    }
 }
 
 fn iv(r: &serde_json::Map<String, Value>, k: &str) -> Option<i64> {
@@ -271,6 +288,7 @@ fn add_portal(b: &mut Builder, caps: &HashMap<String, PageCapture>) -> Result<()
             props(vec![
                 ("booking_ref", sv(bk, "booking_ref").into()),
                 ("booking_status", sv(bk, "booking_status").into()),
+                ("product", sv(bk, "product").filter(|p| p != "unknown").into()),
                 ("received_cents", iv(bk, "received_cents").into()),
                 ("currency", sv(bk, "currency").into()),
                 ("evidence_id", s(ev_b.clone())),
@@ -364,7 +382,11 @@ fn portal_acquisition_times(caps: &HashMap<String, PageCapture>) -> (Timestamp, 
 fn add_messages(b: &mut Builder, msgs: &[ParsedMessage]) -> Result<(), IngestError> {
     let mut ev_of: HashMap<String, String> = HashMap::new();
     for m in msgs {
-        let src_type = if m.channel == "whatsapp" { "whatsapp_message" } else { "platform_message" };
+        let src_type = match m.channel.as_str() {
+            "whatsapp" => "whatsapp_message",
+            "reseller" => "reseller_message",
+            _ => "platform_message",
+        };
         let precision = match m.message.time_precision {
             pecunia_core::domain::TimePrecision::Second => "second",
             pecunia_core::domain::TimePrecision::Minute => "minute",
@@ -412,7 +434,10 @@ fn add_messages(b: &mut Builder, msgs: &[ParsedMessage]) -> Result<(), IngestErr
         if let Some(ok) = &order_here {
             b.edge("ABOUT", nref("Message", &id), nref("Order", ok));
         }
-        if let Some(pc) = &m.pickup_claim {
+        // A claim is made only for a booking this batch knows (an unknown key attaches to nothing).
+        if let (Some(ok), Some(pc)) = (&order_here, &m.pickup_claim)
+            && pc.order_key == *ok
+        {
             let okey = pc.order_key.clone();
             let cr = b.claim(
                 &okey,
@@ -431,6 +456,52 @@ fn add_messages(b: &mut Builder, msgs: &[ParsedMessage]) -> Result<(), IngestErr
                 b.edge("HAS_CLAIM", nref("Booking", &format!("{okey}:booking")), cr);
             }
         }
+        // Field confirmations (tour product, party size, pickup location): claims, never facts.
+        for c in m.confirmations.iter().filter(|c| order_here.as_ref() == Some(&c.order_key)) {
+            let cr = b.claim(
+                &c.order_key,
+                c.field,
+                &ev,
+                vec![
+                    ("value", s(c.value.clone())),
+                    ("asserted_by", s(m.message.sender_alias.clone())),
+                    ("locator", s(m.locator.clone())),
+                ],
+            );
+            b.edge("ASSERTS", nref("Message", &id), cr.clone());
+            if b.orders.contains(&c.order_key) {
+                b.edge("HAS_CLAIM", nref("Booking", &format!("{}:booking", c.order_key)), cr);
+            }
+        }
+    }
+    // Claims read from a call transcript's conversation: the same claim nodes, marked with their
+    // origin, the time on the call they were said, the timezone basis and anything not given.
+    for m in msgs {
+        let Some(id) = ev_of.get(&m.message.message_id) else { continue };
+        let msg_id = m.message.message_id.clone();
+        for c in &m.call_claims {
+            let Some(ok) = m.message.order_key.as_ref().filter(|k| c.order_key == **k && b.orders.contains(*k)) else { continue };
+            let cr = b.claim(
+                ok,
+                c.field,
+                id,
+                vec![
+                    ("value", s(c.value.clone())),
+                    ("date", c.date.map(|d| s(d.to_string())).into()),
+                    ("time", c.time.map(|t| s(t.format("%H:%M").to_string())).into()),
+                    ("timezone", c.timezone.clone().into()),
+                    ("asserted_by", s(m.message.sender_alias.clone())),
+                    ("locator", s(m.locator.clone())),
+                    ("origin", s(crate::call::ORIGIN)),
+                    ("stated_at", m.message.sent_at.map(iso).into()),
+                    ("timezone_source", if c.timezone.is_some() { s(c.timezone_source) } else { Scalar::Null }),
+                    ("missing", if c.missing.is_empty() { Scalar::Null } else { s(c.missing.join(",")) }),
+                    ("marker", c.marker.map(s).into()),
+                ],
+            );
+            b.edge("ASSERTS", nref("Message", &msg_id), cr.clone());
+            b.edge("HAS_CLAIM", nref("Booking", &format!("{}:booking", ok)), cr);
+        }
     }
     // Copies share lineage with their origin: record the derivation, not a second corroboration.
     for m in msgs {
@@ -441,6 +512,232 @@ fn add_messages(b: &mut Builder, msgs: &[ParsedMessage]) -> Result<(), IngestErr
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Tourism reseller (second platform)
+// ---------------------------------------------------------------------------
+
+const RESELLER: &str = "tideline";
+
+/// Capture both reseller pages through the adapter and re-check each page against its HTML.
+pub async fn capture_reseller(adapter: &dyn CaptureAdapter) -> Result<HashMap<String, PageCapture>, IngestError> {
+    let mut out = HashMap::new();
+    for path in RESELLER_PATHS {
+        let c = adapter.capture(path).await?;
+        if c.provider == pecunia_core::domain::CaptureProvider::PlatformApi {
+            // Structured API capture: validated against its own JSON body, there is no HTML.
+            crate::capture::validate_api_page(path, &c)?;
+        } else {
+            let parsed = crate::capture::parse::parse_page(&c.html)?;
+            let want = if path == "/reseller/tours" { "tours" } else { "bookings" };
+            if parsed.label != want || !same_records(&parsed.records, &c.records) {
+                return Err(IngestError::Capture(crate::capture::cap_err("extraction_mismatch", format!("{path}: extracted records differ from the returned HTML"))));
+            }
+        }
+        out.insert(path.to_owned(), c);
+    }
+    Ok(out)
+}
+
+fn same_records(a: &[serde_json::Map<String, Value>], b: &[serde_json::Map<String, Value>]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x == y)
+}
+
+fn reseller_acquisition_times(caps: &HashMap<String, PageCapture>) -> (Timestamp, Value) {
+    let mut pages = serde_json::Map::new();
+    let mut lower: Option<Timestamp> = None;
+    for path in RESELLER_PATHS {
+        let c = &caps[path];
+        lower = Some(lower.map_or(c.acquisition.lower, |l| l.min(c.acquisition.lower)));
+        pages.insert(
+            path.to_owned(),
+            json!({"acquired_lower": iso(c.acquisition.lower), "acquired_upper": iso(c.acquisition.upper), "exact": c.acquisition.exact,
+                "received_at": iso(c.received_at), "source_updated_at": c.source_updated_at}),
+        );
+    }
+    let lower = lower.expect("two pages");
+    let provider = format!("{:?}", caps[RESELLER_PATHS[0]].provider).to_lowercase();
+    (lower, json!({"provider": provider, "captured_at": iso(lower), "pages": pages}))
+}
+
+fn tour_field(b: &mut Builder, okey: &str, field: &str, ev: &str, value: Option<&str>, extra: Vec<(&str, Scalar)>) {
+    if let Some(v) = value {
+        let cr = b.claim(
+            okey,
+            field,
+            ev,
+            vec![("value", s(v)), ("asserted_by", s("reseller")), ("locator", s(format!("/reseller/bookings#{okey}")))].into_iter().chain(extra).collect(),
+        );
+        b.edge("HAS_CLAIM", nref("Booking", &format!("{okey}:booking")), cr);
+    }
+}
+
+fn add_reseller(b: &mut Builder, caps: &HashMap<String, PageCapture>) -> Result<(), IngestError> {
+    let mut page_ev = HashMap::new();
+    for path in RESELLER_PATHS {
+        let c = &caps[path];
+        b.input(&format!("reseller:{path}"), c.html.as_bytes());
+        let id = b.evidence(
+            "reseller_page",
+            path,
+            c.html.as_bytes(),
+            c.source_updated_at.clone(),
+            "second",
+            vec![
+                ("acquired_lower", s(iso(c.acquisition.lower))),
+                ("acquired_upper", s(iso(c.acquisition.upper))),
+                ("acquisition_exact", Scalar::Bool(c.acquisition.exact)),
+                ("received_at", s(iso(c.received_at))),
+                ("provider", s(format!("{:?}", c.provider).to_lowercase())),
+            ],
+        )?;
+        page_ev.insert(path, id);
+    }
+    let (ev_t, ev_b) = (&page_ev["/reseller/tours"], &page_ev["/reseller/bookings"]);
+    b.node("Platform", RESELLER, props(vec![("name", s(RESELLER))]));
+    let mut products = HashSet::new();
+    for t in &caps["/reseller/tours"].records {
+        let pid = sv(t, "product_id").ok_or_else(|| IngestError::Batch("product_id missing".into()))?;
+        let key = format!("{RESELLER}:{pid}");
+        b.node(
+            "TourProduct",
+            &key,
+            props(vec![
+                ("product_id", s(pid.clone())),
+                ("platform", s(RESELLER)),
+                ("title", sv(t, "title").into()),
+                ("duration_hours", iv(t, "duration_hours").into()),
+                ("price_cents", iv(t, "price_cents").into()),
+                ("price_basis", sv(t, "price_basis").into()),
+                ("currency", sv(t, "currency").into()),
+                ("evidence_id", s(ev_t.clone())),
+            ]),
+        );
+        b.edge("LISTED_ON", nref("TourProduct", &key), nref("Platform", RESELLER));
+        products.insert(pid);
+    }
+    let mut refs = HashSet::new();
+    for r in &caps["/reseller/bookings"].records {
+        let bref = sv(r, "booking_ref").filter(|x| !x.is_empty() && x.len() <= 16 && x.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+            .ok_or_else(|| IngestError::Batch("booking_ref missing".into()))?;
+        if !refs.insert(bref.clone()) {
+            return Err(IngestError::Batch("duplicate booking row".into()));
+        }
+        let okey = format!("{RESELLER}:{bref}");
+        let pid = sv(r, "product_id").ok_or_else(|| IngestError::Batch("product_id missing".into()))?;
+        if !products.contains(&pid) {
+            return Err(IngestError::Batch("booking names an unknown product".into()));
+        }
+        b.orders.insert(okey.clone());
+        let travellers: Option<i64> = nv(r, "travellers").and_then(|t| t.parse().ok()).filter(|n: &i64| (1..=30).contains(n));
+        let cust = b.customer(&sv(r, "customer_ref").unwrap_or_default());
+        b.node(
+            "Order",
+            &okey,
+            props(vec![
+                ("platform", s(RESELLER)),
+                ("order_ref", s(bref.clone())),
+                ("customer_ref", sv(r, "customer_ref").into()),
+                ("product_id", s(pid.clone())),
+                ("travellers", travellers.into()),
+                ("price_cents", iv(r, "price_cents").into()),
+                ("currency", sv(r, "currency").into()),
+                ("evidence_id", s(ev_b.clone())),
+            ]),
+        );
+        b.edge("PLACED", cust, nref("Order", &okey));
+        b.node(
+            "Booking",
+            format!("{okey}:booking").as_str(),
+            props(vec![
+                ("booking_ref", s(bref)),
+                ("booking_status", sv(r, "booking_status").into()),
+                ("product_id", sv(r, "product_id").into()),
+                ("travellers", travellers.into()),
+                ("price_cents", iv(r, "price_cents").into()),
+                ("currency", sv(r, "currency").into()),
+                ("evidence_id", s(ev_b.clone())),
+            ]),
+        );
+        b.edge("HAS_BOOKING", nref("Order", &okey), nref("Booking", &format!("{okey}:booking")));
+        b.edge("FOR_PRODUCT", nref("Booking", &format!("{okey}:booking")), nref("TourProduct", &format!("{RESELLER}:{pid}")));
+        // The booking page's own values are claims of the reseller, kept beside the client's.
+        tour_field(b, &okey, "product", ev_b, Some(&pid), vec![]);
+        tour_field(b, &okey, "party_size", ev_b, nv(r, "travellers").as_deref(), vec![]);
+        tour_field(b, &okey, "pickup_location", ev_b, sv(r, "pickup_point").as_deref(), vec![]);
+        if let (Some(d), Some(t), Some(z)) = (sv(r, "pickup_date"), sv(r, "pickup_time"), sv(r, "pickup_timezone")) {
+            tour_field(b, &okey, "pickup", ev_b, Some(&format!("{d} {t} {z}")), vec![("date", s(d)), ("time", s(t)), ("timezone", s(z))]);
+        }
+    }
+    Ok(())
+}
+
+/// A tour claim already published by an earlier batch (the reseller page values, or a client's
+/// confirmation from an earlier transcript), given to a transcript batch so that it can detect
+/// conflicts against the graph as it stands.
+#[derive(Debug, Clone)]
+pub struct PriorClaim {
+    pub key: String,
+    pub subject: String,
+    pub field: String,
+    pub asserted_by: String,
+    /// `pickup`: `[date, time, timezone]`; other fields: `[value]` (JSON null for a missing part).
+    pub values: Vec<serde_json::Value>,
+}
+
+/// One review case per booking where the client's confirmation differs from the reseller's value
+/// for a field (or client confirmations disagree among themselves). Claims of this batch are
+/// combined with `prior` ones; a key present in both counts once.
+fn add_tour_cases_with(b: &mut Builder, prior: &[PriorClaim]) {
+    type Claim = (String, String, Vec<String>);
+    let mut by_booking: BTreeMap<String, BTreeMap<String, Vec<Claim>>> = BTreeMap::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let add = |seen: &mut HashSet<String>, by_booking: &mut BTreeMap<String, BTreeMap<String, Vec<Claim>>>, key: String, subject: String, field: String, by: String, v: Option<Vec<serde_json::Value>>| {
+        if !subject.starts_with(&format!("{RESELLER}:")) || !seen.insert(key.clone()) {
+            return;
+        }
+        if let Some(v) = v {
+            by_booking.entry(subject).or_default().entry(field).or_default().push((key, by, v.iter().map(|x| x.to_string()).collect()));
+        }
+    };
+    for n in &b.nodes {
+        if n.label != "Claim" {
+            continue;
+        }
+        let str_p = |k: &str| match n.props.get(k) {
+            Some(Scalar::Str(v)) => Some(v.clone()),
+            _ => None,
+        };
+        let (Some(subject), Some(field)) = (str_p("subject"), str_p("field")) else { continue };
+        let js = |k: &str| serde_json::to_value(str_p(k).map(Scalar::Str).unwrap_or(Scalar::Null)).unwrap_or(serde_json::Value::Null);
+        let v = if field == "pickup" { Some(vec![js("date"), js("time"), js("timezone")]) } else if sources::TOUR_FIELDS.contains(&field.as_str()) { Some(vec![js("value")]) } else { None };
+        add(&mut seen, &mut by_booking, n.key.clone(), subject, field, str_p("asserted_by").unwrap_or_default(), v);
+    }
+    for p in prior {
+        add(&mut seen, &mut by_booking, p.key.clone(), p.subject.clone(), p.field.clone(), p.asserted_by.clone(), Some(p.values.clone()));
+    }
+    for (okey, fields) in by_booking {
+        let mut conflicted: Vec<String> = vec![];
+        let mut affected = vec![okey.clone()];
+        for claims in fields.values() {
+            let portal: Option<&Claim> = claims.iter().find(|c| c.1 == "reseller");
+            let clients: Vec<&Claim> = claims.iter().filter(|c| c.1 != "reseller").collect();
+            let distinct: BTreeSet<&Vec<String>> = clients.iter().map(|c| &c.2).collect();
+            let differs = |c: &Claim| portal.is_some_and(|p| p.2 != c.2);
+            if clients.iter().any(|c| differs(c)) || distinct.len() > 1 {
+                conflicted.extend(claims.iter().filter(|c| c.1 != "reseller" || differs(c)).map(|c| c.0.clone()));
+            }
+        }
+        if !conflicted.is_empty() {
+            affected.extend(conflicted.iter().cloned());
+            b.review_case(&format!("case:tour-{}", okey.rsplit(':').next().unwrap_or("")), "tour_confirmation_conflict", &affected, conflicted.into_iter().map(|k| nref("Claim", &k)).collect());
+        }
+    }
+}
+
+fn add_tour_cases(b: &mut Builder) {
+    add_tour_cases_with(b, &[]);
 }
 
 // ---------------------------------------------------------------------------
@@ -745,6 +1042,26 @@ pub async fn build_batch(
             b.edge("CONCERNS", nref("ReviewCase", &format!("case:identity-{}-{safe}", c.invoice_ref)), cr);
             times.insert("procurement".into(), json!({"response": c.response_id, "observed_at": iso(c.observed_at), "precision": "second"}));
         }
+        BatchKind::ResellerTourism => {
+            let adapter = capture.ok_or_else(|| IngestError::Batch("a capture adapter is required".into()))?;
+            let caps = capture_reseller(adapter).await?;
+            let (lower, rt) = reseller_acquisition_times(&caps);
+            captured_at = Some(lower);
+            times.insert("reseller".into(), rt);
+            let msgs = sources::parse_tourism_whatsapp_txt(sources::TOURISM_WHATSAPP_TXT, &sources::tourism_whatsapp_export())?;
+            b.input("whatsapp_tourism", sources::TOURISM_WHATSAPP_TXT.as_bytes());
+            add_reseller(&mut b, &caps)?;
+            add_messages(&mut b, &msgs)?;
+            times.insert(
+                "chat:whatsapp".into(),
+                json!({"export_id": sources::TOURISM_WA_EXPORT_ID, "timezone": sources::WHATSAPP_TIMEZONE,
+                    "first_sent": msgs.iter().filter_map(|x| x.message.sent_at).min().map(iso),
+                    "last_sent": msgs.iter().filter_map(|x| x.message.sent_at).max().map(iso), "precision": "minute"}),
+            );
+            add_tour_cases(&mut b);
+        }
+        BatchKind::TourismTranscript => return Err(IngestError::Batch("transcript batches are built by build_tourism_transcript_batch".into())),
+        BatchKind::CompetitorCatalogue => return Err(IngestError::Batch("competitor batches are built by build_competitor_batch".into())),
         BatchKind::Decision => return Err(IngestError::Batch("decision batches are built by the workflow".into())),
     }
     Ok(b.finish(kind, idempotency_key, captured_at, Value::Object(times)))
@@ -759,6 +1076,77 @@ pub fn build_chat_variant(msgs: &[ParsedMessage], known_orders: &[&str], idempot
     b.orders.extend(known_orders.iter().map(|k| (*k).to_owned()));
     add_messages(&mut b, msgs)?;
     Ok(b.finish(BatchKind::Refresh, idempotency_key, None, json!({})))
+}
+
+/// Options for an operator-supplied transcript (see `sources::TranscriptOptions`).
+pub struct TourismTranscript<'a> {
+    pub text: &'a str,
+    pub default_order_key: Option<String>,
+    /// `(product id, title)` of every tour the graph knows: a transcript may name a product by title.
+    pub products: Vec<(String, String)>,
+    /// Speaker labels outside the roster and their role (`customer` | `agent`).
+    pub speaker_roles: Vec<(String, String)>,
+    /// `(order key, timezone)` of each booking that already has a pickup claim: a call's times
+    /// are taken in the booking's own timezone.
+    pub booking_timezones: Vec<(String, String)>,
+    /// `(order key, review case key)` of each open pickup conflict case a new claim belongs to.
+    pub pickup_cases: Vec<(String, String)>,
+}
+
+/// Operator-supplied client chat/call transcript in WhatsApp TXT export form, parsed by the same
+/// parser and published through the same message/claim code as the bundled tourism export. Nothing
+/// is captured; the claims already in the graph (`prior`) are what a confirmation is compared
+/// with. A message naming a booking that is not in `ctx.known` attaches to nothing, and only
+/// stated product, party size, pickup place and pickup time become claims, so the text can never
+/// mutate other graph data. Unparseable text is `IngestError::Source`.
+pub fn build_tourism_transcript_batch(input: &TourismTranscript<'_>, prior: &[PriorClaim], idempotency_key: &str, ctx: &BatchContext<'_>) -> Result<StagedBatch, IngestError> {
+    const MAX_BYTES: usize = 256 * 1024;
+    if input.text.len() > MAX_BYTES {
+        return Err(IngestError::source("whatsapp_transcript", "transcript too large"));
+    }
+    let mut b = Builder::new(ctx);
+    // Message ids and locators derive from the text's digest: the same transcript is the same
+    // input, a corrected one is a new one. No part of the text becomes an id or a property.
+    // Message ids name the channel and the platform of the booking the request concerns.
+    let platform = input.default_order_key.as_deref().and_then(|k| k.split_once(':')).map(|(p, _)| p).unwrap_or("chat");
+    let export_id = format!("call-{platform}-{}", &sha256_hex(input.text.as_bytes())[..12]);
+    let export = sources::WhatsAppExport { export_id: export_id.as_str(), timezone: "UTC", day_first_declared: false, ids: &[] };
+    let opts = sources::TranscriptOptions {
+        default_order_key: input.default_order_key.clone(),
+        products: input.products.clone(),
+        speaker_roles: input.speaker_roles.clone(),
+        default_timezone: crate::call::DEFAULT_TIMEZONE.into(),
+        // Only a reseller booking lends its own timezone; a harbor caller's time is London's.
+        booking_timezone: input.default_order_key.as_ref().filter(|k| k.starts_with(&format!("{RESELLER}:"))).and_then(|k| input.booking_timezones.iter().find(|(o, _)| o == k)).map(|(_, z)| z.clone()),
+    };
+    let msgs = sources::parse_tourism_transcript_txt(input.text, &export, &opts)?;
+    // Every booking the graph knows can receive claims: the one the request names and any a
+    // line names by key.
+    b.orders.extend(ctx.known.iter().filter(|n| n.label == "Order").map(|n| n.key.clone()));
+    if input.default_order_key.as_ref().is_some_and(|k| !b.orders.contains(k)) || b.orders.is_empty() {
+        return Err(IngestError::source("whatsapp_transcript", "no such booking is known"));
+    }
+    b.input("whatsapp_transcript", input.text.as_bytes());
+    add_messages(&mut b, &msgs)?;
+    // A pickup claim on a booking with an open pickup conflict belongs to that case.
+    let concerned: Vec<(String, String)> = b
+        .nodes
+        .iter()
+        .filter(|n| n.label == "Claim" && n.props.get("field") == Some(&s("pickup")))
+        .filter_map(|n| Some((n.key.clone(), input.pickup_cases.iter().find(|(o, _)| Some(o.as_str()) == s_prop(n, "subject"))?.1.clone())))
+        .collect();
+    for (claim, case) in concerned {
+        b.edge("CONCERNS", nref("ReviewCase", &case), nref("Claim", &claim));
+    }
+    add_tour_cases_with(&mut b, prior);
+    let mut times = serde_json::Map::new();
+    times.insert(
+        "chat:whatsapp".into(),
+        json!({"export_id": export_id, "timezone": "UTC", "origin": "operator_transcript",
+            "first_sent": msgs.iter().filter_map(|x| x.message.sent_at).min().map(iso),
+            "last_sent": msgs.iter().filter_map(|x| x.message.sent_at).max().map(iso), "precision": "minute"}),
+    );
+    Ok(b.finish(BatchKind::TourismTranscript, idempotency_key, None, Value::Object(times)))
 }
 
 /// Seed a pickup conflict case for every order whose portal and chat pickup claims differ.
@@ -790,3 +1178,7 @@ fn add_pickup_cases(b: &mut Builder) {
 #[cfg(test)]
 #[path = "batches_tests.rs"]
 mod tests;
+
+/// The recorded client call on booking 4471, as the call bridge exports it.
+#[cfg(test)]
+pub(crate) const CALL_4471: &str = include_str!("../fixtures/call_4471.txt");

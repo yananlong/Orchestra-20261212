@@ -47,7 +47,15 @@ async fn run() -> i32 {
             }
             Ok(listener) => {
                 tracing::info!("pecunia listening on {bind}; ready={}", state.ready());
-                match axum::serve(listener, build_app(state)).with_graceful_shutdown(shutdown_signal()).await {
+                // Pull agents (PECUNIA_AGENT_INTERVAL_SECONDS, default 300, 0 = off), stopped after the server drains.
+                let scheduler = pecunia_server::agents::start(state.clone(), pecunia_server::agents::interval_from_env());
+                let served = axum::serve(listener, build_app(state.clone())).with_graceful_shutdown(shutdown_signal()).await;
+                if let Some(s) = scheduler {
+                    s.stop().await;
+                }
+                // Client calls: end any call still running, so no bridge outlives the server.
+                pecunia_server::calls::shutdown(&state).await;
+                match served {
                     Ok(()) => 0,
                     Err(e) => {
                         eprintln!("server error: {e}");

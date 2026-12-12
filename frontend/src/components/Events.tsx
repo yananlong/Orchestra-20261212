@@ -1,9 +1,10 @@
 import type { VoiceEvent } from '../api/types';
-import { formatMoney, formatTime } from '../lib/format';
+import { friendlyTime, humanize } from '../lib/format';
+import { Money } from './ui';
 
 const LABEL: Record<string, string> = {
   booking_checked: 'Booking checked',
-  check_unavailable: 'Check unavailable',
+  check_unavailable: 'Booking check could not be done',
   test_link_created: 'Test link created',
 };
 
@@ -16,18 +17,28 @@ export function linkUsable(e: VoiceEvent, now = Date.now()): boolean {
 }
 
 export function VoiceEvents({ events }: { events: VoiceEvent[] | undefined }) {
-  if (!events || events.length === 0) return <p>No voice request yet</p>;
+  if (!events || events.length === 0) {
+    return <p>No caller has asked about a booking yet. When one does, it appears here, including any test link that is created.</p>;
+  }
   return (
     <ul className="plain events">
       {events.map((e) => (
         <li key={e.id}>
-          <strong>{LABEL[e.type] ?? e.type}</strong> · booking {e.booking_ref ?? 'unknown'} · {formatTime(e.at)}
-          {e.type === 'test_link_created' ? <> · {formatMoney(e.amount_cents)}</> : null}
+          <strong>{LABEL[e.type] ?? humanize(e.type)}</strong> · {e.booking_ref ? `booking ${e.booking_ref}` : 'booking not identified'} ·{' '}
+          <time dateTime={e.at} title={e.at}>{friendlyTime(e.at)}</time>
+          {e.type === 'test_link_created' ? <> · Amount on the link <Money cents={e.amount_cents} /></> : null}
           {e.type === 'test_link_created' ? (
             linkUsable(e) ? (
-              <div>Test URL (valid until {formatTime(e.valid_until)}): <a href={e.url ?? undefined}>{e.url}</a></div>
+              <div>
+                Test link, works until <time dateTime={e.valid_until ?? undefined} title={e.valid_until ?? undefined}>{friendlyTime(e.valid_until)}</time>:{' '}
+                <a href={e.url ?? undefined}>{e.url}</a>
+              </div>
             ) : (
-              <div className="muted">Link no longer valid. The URL is not shown.</div>
+              <div className="muted">
+                {e.state === 'invalidated'
+                  ? 'This link was cancelled, so its address is hidden. A new request is needed to get a new link.'
+                  : 'This link has expired, so its address is hidden.'}
+              </div>
             )
           ) : null}
           {e.type === 'test_link_created' ? <div className="muted">No delivery or charge is implied.</div> : null}

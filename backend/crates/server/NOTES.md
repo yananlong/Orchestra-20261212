@@ -10,6 +10,8 @@ axum app over the ledger. `lib.rs` exposes `build_app(state)`, `build_state(sett
 ## Routes implemented
 `GET /health` (`{"ready":true}` / 503 `{"ready":false}`), `POST /api/admin/ingest` (baseline, late_invoice, grouped_invoice, supplier_clarification, refresh), `GET /api/reviews`, `GET /api/reviews/{id}`, `PUT /api/reviews/{id}/draft`, `POST /api/reviews/{id}/draft/approve`, `POST /api/reviews/{id}/decision` (`pickup_resolution`, `unit_meaning_case`, `identity_mapping`, `duplicate_bundle_classification` (alias `duplicate_classification`), `grouped_bill_allocation` (alias `grouped_allocation`)), `POST /api/memory/proposals`, `POST /api/memory/proposals/{id}/approve`, `GET /api/orders[/{id}]` (`?snapshot=`), `GET /api/competitors` (envelope with no offers), `POST /api/voice/booking`, `POST /api/voice/payment-link`, `GET /test-pay/{token}`, `GET /merchant/{orders,bookings,settlements}` (from `portal::render`), static `frontend/dist` with SPA fallback. Unknown `/api/*` is a JSON 404.
 
+Added (operator calls, `src/calls.rs`, `tests/client_call_launch.rs`): `POST /api/bookings/{booking_ref}/call` (operator key, Idempotency-Key required, empty body; starts one call and returns 202 `{"call": CallView}`; 409 `call_in_progress` while any call runs, 422 `client_phone_missing`, 503 `calling_not_configured` or `call_bridge_failed_to_start`), `GET /api/bookings/{booking_ref}/call` (`{"booking_ref","call": CallView|null}`, latest call of that booking, for polling), `POST /api/bookings/{booking_ref}/call/import` (adds the transcript of an `import_failed` call again under the same idempotency key; 409 `import_not_retryable` otherwise; never places a call). `CallView` = `{id, booking_ref, state: calling|importing|done|import_failed|failed|stopped, started_at, finished_at (UTC instants, seconds), started_by, client_phone (masked, last 4 digits), exit_code, error, transcript_source: file|bridge_log|null, imported, snapshot}`. The number, the call key and the record directory come from the environment only and are never in a response.
+
 Added (not in the contract): `GET /api/operator/events` returning `{events:[VoiceEvent]}`; the same list is embedded as `voice_events` in the orders and reviews envelopes (what the frontend reads). Latest only, never in historical mode.
 
 ## Behaviour
@@ -78,3 +80,97 @@ The bundled customer message m21 now carries a synthetic name, email, phone, a v
 | debug | concurrent writer (26 publishes) | 78503 | 0.118 | 0.155 | 0.243 | 353.2 |
 | release | no writer | 1000 | 0.017 | 0.031 | 0.040 | 0.103 |
 | release | concurrent writer (21 publishes) | 400000 | 0.018 | 0.030 | 0.038 | 117.4 |
+
+## Tourism reseller (second synthetic platform `tideline`)
+
+- `GET /reseller/{page}` serves `pecunia_ingest::portal::render("/reseller/{page}")` (`tours`, `bookings`).
+- `POST /api/admin/ingest {"batch":"reseller_tourism"}`: `BatchKind::ResellerTourism`; 409 until the
+  baseline is published; captures through the same adapter seam as the portal; health journal source id
+  `reseller` (begin/fail/succeed; failures never invalidate payment links); chat health recorded under
+  `chat:whatsapp`.
+- `GET /api/tourism/bookings[?snapshot=]` (`src/tourism.rs`): operator X-API-Key, envelope + `bookings[]`
+  with per-field `confirmed|unconfirmed|conflicted` and evidence ids. See ingest `NOTES.md` for the shape.
+- `ReviewCase` kind `tour_confirmation_conflict` (front kind `tour_confirmation`) gets a summary title in
+  `cases::case_summary`; its detail uses the generic affected-claims path.
+- `/api/orders` now skips orders whose `platform` prop is not `harbor` (tourism bookings use `Order`/
+  `Booking` labels with `tideline:` keys). `Graph` loads the `TourProduct` label.
+- Test: `tests/tourism.rs`.
+
+## Call transcripts and the static competitor catalogue (latest scope)
+
+### Operator calls to a client (`src/calls.rs`)
+
+- `CallConfig::from_env` reads, at server start only: `POLYAI_API_KEY` (passed to the bridge child and
+  nothing else; never logged), `PECUNIA_CALL_BRIDGE` (bridge binary), `PECUNIA_CALL_BRIDGE_DIR` (its
+  working directory), `PECUNIA_CALL_RECORD_DIR` (default `<PECUNIA_DATA_DIR>/calls`) and
+  `PECUNIA_CALL_CLIENT_PHONES` (`booking-ref:+15551234567,...`; the graph holds no phone numbers, so
+  this is the only source of a client's number). Without bridge, directory or key, `POST .../call`
+  answers 503 `calling_not_configured`; without a number for the booking, 422 `client_phone_missing`.
+- `CallRegistry::start` runs the bridge as a child process the way the graph gateway is run
+  (`std::process::Command`, own process group, environment cleared except `PATH`, `HOME`, `TMPDIR`,
+  `LANG`, proxy variables, `POLYAI_API_KEY` and `RSN_RECORD_DIR=<record dir>/call-<id>`), stdout and
+  stderr appended to `<record dir>/call-<id>/bridge.log` (0600). Only one call runs at a time
+  (409 `call_in_progress`). A tokio task waits for the child; on exit the transcript is imported in
+  process through `ingest_route::ingest` (`tourism_transcript`, the booking's platform, Idempotency-Key
+  `call-import-<call id>`, so every retry replays or conflicts, never doubles). `transcript-whatsapp.txt`
+  from the bridge wins (`transcript_source: file`); when the bridge wrote none, the transcript is
+  rebuilt from the bridge's log lines `rsn: caller said` / `rsn: agent said` (`bridge_log`; date from
+  the call start on the server's clock, speakers `AGENT` and `CLIENT`). A non-zero exit is `failed`
+  (`bridge_exit_N`, `bridge_ended_by_signal`), nothing imported. A missing, empty or oversized
+  transcript is `import_failed` and only `POST .../call/import` retries it.
+- `calls::shutdown(&state)` runs after the scheduler stops: the bridge's process group gets SIGTERM,
+  up to 10 s to exit, then SIGKILL; the call is marked `stopped` and nothing is imported.
+- Call records live in memory (newest 100). A restarted server forgets them; recordings and logs
+  stay in the record directory.
+- Tests: `tests/client_call_launch.rs` with a fake launcher (success with log fallback and with a
+  transcript file, second start 409, bridge exit 3, missing transcript then import-only retry,
+  server stop). No test places a call.
+
+- `POST /api/admin/ingest` accepts `{"batch":"tourism_transcript","text","booking_ref"?,"platform"?,"speakers"?}`
+  (`ingest_route::transcript_ingest`): operator auth, Idempotency-Key required (replay returns the
+  recorded answer, other body under the same key is 409), 256 KiB body limit, 400 when `text` rides on
+  another batch, 422 when the text has no timestamped line. Text and speaker names never reach the
+  response, logs or graph (speakers are `spk-<n>` aliases). Application routes take no transcript text.
+- `GET /api/tourism/bookings` unchanged: per booking `product`, `party_size`, `pickup_location`,
+  `pickup_time` with `state` (confirmed|unconfirmed|conflicted), `claims[]` and `message_ids`.
+- Static catalogue: `GET /catalogue/` (and any file under it) serves `catalogue-site/` through
+  `nest_service` + `ServeDir` when the directory has an `index.html`. `Settings::tourism_site`
+  (additive), env `PECUNIA_TOURISM_SITE=<dir>`, default `../catalogue-site` or `catalogue-site`.
+  Listing `/catalogue/`, detail `/catalogue/tour.html?id=<tour_id>`, data `/catalogue/data/catalogue.json`.
+- Removed: no server-side tourism state file, no catalogue data in the graph, nothing in `frontend/`.
+- Tests: `tests/tourism.rs` (portal, batch, transcript route incl. 401/400/422/replay/409, read route,
+  catalogue files).
+- Update: the catalogue no longer renders in the browser. `catalogue-site/tools/build_data.py` now also
+  writes 219 static pages (`index.html`, `listing/page-N.html`, `category/<slug>.html`,
+  `tours/<tour_id>.html`) with plain text and links; `tour.html` and `assets/app.js` were removed. The
+  server serves the folder from disk unchanged, so `http://127.0.0.1:8000/catalogue/` shows the new
+  pages without a restart. `tests/tourism.rs` checks the listing link and one tour page.
+- Review fixes: `/catalogue/` no longer falls back to the listing page, so unknown or stale paths are
+  404 (`nest_service` + `ServeDir` without a fallback; `tests/tourism.rs` checks three stale paths).
+
+## Pull agents and the sources overview (`src/agents.rs`, `tests/agents.rs`)
+
+In-process periodic pulls from the external sources. Every run uses the SAME code as `POST /api/admin/ingest` (`ingest_route::ingest`; `competitors::ingest_with` for the catalogue) with a deterministic idempotency key, so a pull behaves like a manual one. A failure (`invalid_capture`, `source_failed`, ...) is a run-log entry plus the usual failed source health; nothing is published, the graph stays on its last good snapshot and the scheduler carries on.
+
+- Scheduler: `agents::start(state, interval)` (called by `main.rs` after binding, stopped with `Scheduler::stop()` after the graceful shutdown drains). `PECUNIA_AGENT_INTERVAL_SECONDS` (default 300; 0 = no scheduler, manual runs still work). Ticks every min(interval, 5) s and runs each agent whose period has elapsed and that is not paused. Scheduled keys: `agent-<id>-s<epoch/period>`; a scheduled run takes the write lock with try-lock (busy: tries next tick). `agents::run_due(&state)` is the tick body (tests drive it with a frozen clock). The scheduler never runs a live Firecrawl capture.
+- Agents (fixed ids, period = interval x factor): `platform_api` (x1, `refresh` batch), `reseller_portal` (x2, `reseller_tourism`), `chat_import` (x3, bundled tourism WhatsApp export as a `tourism_transcript` under the fixed key `agent-chat_import-bundled-tourism-export`, so a re-import is `unchanged`), `voice_agent` (x1, read-only: counts operator voice events, publishes nothing), `competitor_catalogue` (x6, kind `scrape`, see below), `firecrawl_portal` (x12, optional Firecrawl cross-check of the merchant portal: a `refresh` that is skipped `not_configured` unless `PECUNIA_CAPTURE_MODE=firecrawl`; PAUSED BY DEFAULT).
+- Pause is in memory (reset on restart), stops only the scheduler; a manual run still works. Run log: in memory, newest first, capped at 200.
+- Skips (status `skipped`, `error_code`): `no_baseline` (any ingest agent before the baseline), `no_reseller_batch` (chat_import), `not_configured` (competitor config missing, or `firecrawl_portal` outside Firecrawl mode), `live_not_enabled`, `conflict` (the key was already used with a different input, e.g. a restart inside the same schedule slot).
+
+### competitor_catalogue
+Modes: `catalogue_listing` (default; the pull agent calls it `listing_refresh`, about 11 credits if live) and `catalogue_full` (`full_crawl`, about 219 credits: one crawl, one credit per page, no map, no JSON extraction). `POST /api/admin/ingest {"batch":"competitor_catalogue","mode"?: "catalogue_full"|"catalogue_listing"}` (`mode` on another batch is 400, an unknown mode 400) and the agent run body `{"mode"?: ..., "live"?: false}` both call `competitors::ingest_with`, which captures every configured catalogue (`ingest/competitor.rs`): free local GETs of the catalogue's HTML pages unless the server is in `firecrawl` mode with a key AND the request says `live:true` (otherwise `live:true` is a `skipped`/`live_not_enabled` run). Response `sources[] {source_id, state: captured|failed, mode, capture_id (crawl id or null), pages, offers, rejected, error}`. Seed: one simulated full capture flagged `baseline:true`, `trigger:"seed"`, once per process.
+
+`GET /api/competitors` (operator key; 401 none, 403 voice) compares each booking with a product and party size against the public offers: exact title match first, else the configured similarity group through a reviewed mapping (`match.kind`, `match.basis` says which); same currency and price basis after fees and taxes; per-slot price for the booked date and time, else the listed price. Rows: `booking`, `our_price`, `match`, `offer` (operator, title, `source_url`, `page_url`, prices, `all_in_cents`, inclusions, duration, pickup, cancellation, capture provenance), `price_difference_cents` (negative = competitor cheaper; null across currencies or bases), `verdict` (`exact_cheaper | comparable_cheaper | not_cheaper | not_comparable | withheld`), `status` (`actionable` only when `pecunia_core::finance::comparison_eligible` holds for both sides), `reasons` (`offer:source_update_stale`, `offer:later_failure`, `offer|reference:too_old`, `offer|reference:acquisition_invalid|acquisition_in_future`, `skew_exceeded`, `skew_unprovable`, `currency_mismatch`, `basis_mismatch`, `party_exceeds_capacity`, `fees_taxes_unknown`, `our_price_unknown`, `no_matching_offer`), `eligibility`. Envelope as the other list routes (`snapshot`, `freshness`, `?snapshot=` historical read evaluated at that snapshot's `submitted_at`), plus `policy_version`, `policy`, `evaluated_at`, `competitor_sources[]` health and `reason`. Undercuts first. Tests: `tests/competitors.rs` (mock catalogue of HTML pages; both modes; held page; 502 on failure with the portal untouched).
+
+## Platform API (`src/platform_api.rs`, `tests/platform_api.rs`)
+
+Orders come from a structured platform API, not scraped HTML. Simulated by this server so the demo needs no external system.
+
+- Capture mode: `PECUNIA_CAPTURE_MODE=platform_api` (`CaptureMode::PlatformApi`, now the DEFAULT when the variable is unset), `simulated` and `firecrawl` unchanged. `Inner::adapter()` builds `PlatformApiCapture` against `capture_base` (this server's own origin unless a test overrides it) with `PECUNIA_PLATFORM_API_KEY` (default `demo-platform-key`). Competitor documents still use the simulated/Firecrawl seam; Firecrawl is the cross-check and public-page feed.
+- Routes (merged in `routes.rs` via `platform_api::routes()`; `Cache-Control: no-store` like everything else):
+  - `GET /platform-api/v1/orders|bookings|settlements` (harbor merchant) and `/tours|/tour-bookings` (tideline reseller). Header `X-Platform-Key` (anything else, including the operator key, is 401 `unauthorized`). Rows are the fixture rows, same field names as the HTML records, integer cents, per-row `updated_at`.
+  - Query: `updated_since` (RFC 3339, rows strictly newer), `limit` (1..=500, default 100), `cursor` (`c<offset>`); bad values are 400 `invalid_request`.
+  - Body: `{"data":[..],"reference_offers":[..] (orders, first page only),"next_cursor":null|"c5","as_of":"<iso>"}`. `as_of` is the newest `updated_at` of the whole resource, independent of filter and page (baseline harbor `2026-12-12T10:30:00Z`, tideline `...T10:40:00Z`), so unchanged data is byte-identical between calls.
+  - Drift (in-memory tick per app instance, restarts at 0): `POST /platform-api/v1/_demo/advance` and `/_demo/reset` and `GET /platform-api/v1/_demo` (operator `X-API-Key`; voice 403, none or platform key 401; no idempotency key needed). Response `{tick, max_tick:3, updated_at, changed:{resource,description}|null}`. Tick 1: payment R13 (54000, paid in full) lands on harbor order 4479 (bookings row, `updated_at` 11:05). Tick 2: tideline BK-7005 pickup 10:00 -> 10:30 (11:10), which now disagrees with the client's confirmation. Tick 3: new tideline booking BK-7013 (11:15). A fourth advance reports tick 3 and `changed: null`. After a tick, run `refresh` (harbor) or `reseller_tourism` (tideline) to ingest it.
+- Tests: `tests/platform_api.rs` (auth, shape, paging, `updated_since`, bad queries, drift ticks and reset, baseline in platform_api mode equal to the HTML capture in orders/balances/cases, no-op refresh, tick 1 refresh imports one payment, reseller ingest then tick 2/3 imports BK-7013). Existing tests set `CaptureMode::Simulated` explicitly and are unaffected by the new default; `agents.rs`'s `platform_api` pull agent just runs `refresh` through whichever adapter is configured.
+- Not verified live: nothing outside the in-process mock/real-socket tests; a real platform's pagination or key rotation is not modelled.

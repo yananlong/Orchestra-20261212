@@ -4,14 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::NaiveDate;
-use pecunia_core::domain::{CaptureError, PORTAL_PATHS, PageCapture};
+use pecunia_core::domain::{CaptureError, CaptureProvider, PORTAL_PATHS, PageCapture};
 use serde_json::Value;
 
 use super::parse::{Record, expected_label, parse_page};
 
 pub const PLATFORM: &str = "harbor";
-pub const ROWS_PER_PAGE: usize = 5;
-
 fn err(code: &str, detail: impl Into<String>) -> CaptureError {
     CaptureError { code: code.to_owned(), detail: detail.into() }
 }
@@ -71,7 +69,8 @@ fn check_origin(caps: &HashMap<String, PageCapture>) -> Result<(), CaptureError>
     let mut origin: Option<String> = None;
     for path in PORTAL_PATHS {
         let c = &caps[path];
-        let Some(prefix) = c.final_url.strip_suffix(path) else {
+        let want = if c.provider == CaptureProvider::PlatformApi { super::api_path(path).unwrap_or(path) } else { path };
+        let Some(prefix) = c.final_url.strip_suffix(want) else {
             return Err(err("unexpected_final_url", format!("final URL for {path} is not the fixed path")));
         };
         let scheme_ok = prefix.starts_with("https://") || prefix.starts_with("http://");
@@ -83,6 +82,97 @@ fn check_origin(caps: &HashMap<String, PageCapture>) -> Result<(), CaptureError>
             None => origin = Some(prefix.to_owned()),
             Some(o) if o != prefix => return Err(err("origin_mismatch", "pages were captured from different origins")),
             _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Column names each platform API resource must carry on every row (the HTML page's columns).
+fn api_fields(path: &str) -> Option<&'static [&'static str]> {
+    Some(match path {
+        "/merchant/orders" => &["platform", "order_ref", "customer_ref", "status", "total_cents", "currency", "expected_fee_cents", "updated_at"],
+        "/merchant/bookings" => &[
+            "platform", "order_ref", "booking_ref", "booking_status", "pickup_date", "pickup_time", "pickup_timezone", "payment_ref", "received_cents", "currency", "paid_at",
+            "updated_at",
+        ],
+        "/merchant/settlements" => &[
+            "platform", "order_ref", "settlement_ref", "settlement_status", "expected_settlement_date", "actual_fee_cents", "net_settlement_cents", "currency", "settled_at",
+            "updated_at",
+        ],
+        "/reseller/tours" => &["platform", "product_id", "title", "duration_hours", "default_pickup_point", "price_cents", "price_basis", "currency", "updated_at"],
+        "/reseller/bookings" => &[
+            "platform", "booking_ref", "customer_ref", "booking_status", "product_id", "travellers", "pickup_point", "pickup_date", "pickup_time", "pickup_timezone", "price_cents",
+            "currency", "updated_at",
+        ],
+        _ => return None,
+    })
+}
+
+/// Structural validation of one platform API capture (`PageCapture::html` is the raw JSON body):
+/// the body parses and agrees with the extracted records, every row has the resource's fields and
+/// an `updated_at`, money fields are integer cents or null, `as_of` is the page's source time.
+/// Used for both merchant and reseller resources. The amount, reference and cross-page checks of
+/// `validate_portal` apply on top of it.
+pub fn validate_api_page(path: &str, c: &PageCapture) -> Result<(), CaptureError> {
+    if c.provider != CaptureProvider::PlatformApi {
+        return Err(err("page_malformed", format!("{path} is not a platform API capture")));
+    }
+    let Some(fields) = api_fields(path) else {
+        return Err(err("path_not_allowed", "no platform API resource for this path"));
+    };
+    let body: Value = serde_json::from_str(&c.html).map_err(|_| err("page_malformed", format!("body for {path} is not JSON")))?;
+    let Some(obj) = body.as_object() else {
+        return Err(err("page_malformed", format!("body for {path} is not a JSON object")));
+    };
+    let listed = |k: &str| -> Result<Vec<Record>, CaptureError> {
+        match obj.get(k) {
+            Some(Value::Array(a)) => a.iter().map(|v| v.as_object().cloned().ok_or_else(|| err("page_malformed", format!("{k} in {path} holds a non-object row")))).collect(),
+            None if k == "reference_offers" => Ok(vec![]),
+            _ => Err(err("page_malformed", format!("{k} missing or not a list in {path}"))),
+        }
+    };
+    if listed("data")? != c.records {
+        return Err(err("extraction_mismatch", format!("records for {path} disagree with the returned JSON")));
+    }
+    if listed("reference_offers")? != c.reference_offers {
+        return Err(err("extraction_mismatch", format!("reference offers for {path} disagree with the returned JSON")));
+    }
+    if !matches!(obj.get("next_cursor"), None | Some(Value::Null)) {
+        return Err(err("page_malformed", format!("{path} capture ends on an open cursor")));
+    }
+    let as_of = obj.get("as_of").and_then(Value::as_str);
+    if as_of.is_none() || as_of != c.source_updated_at.as_deref() || chrono::DateTime::parse_from_rfc3339(as_of.unwrap_or("")).is_err() {
+        return Err(err("source_timestamp_missing", format!("as_of missing or inconsistent for {path}")));
+    }
+    for (is_offer, r) in c.records.iter().map(|r| (false, r)).chain(c.reference_offers.iter().map(|r| (true, r))) {
+        let rowref = ["order_ref", "booking_ref", "product_id", "offer_id"].iter().find_map(|k| r.get(*k).and_then(Value::as_str)).unwrap_or(path);
+        if !is_offer && let Some(f) = fields.iter().find(|f| !r.contains_key(**f)) {
+            return Err(err("field_missing", format!("{f} absent for {}", safe(rowref))));
+        }
+        match r.get("updated_at").and_then(Value::as_str) {
+            Some(u) if chrono::DateTime::parse_from_rfc3339(u).is_ok() => {}
+            _ => return Err(err("source_timestamp_missing", format!("row timestamp missing for {}", safe(rowref)))),
+        }
+        for (k, v) in r {
+            if k.ends_with("_cents") && !(v.is_null() || v.is_i64() || v.is_u64()) {
+                return Err(err("non_integer_cents", format!("{k} is not integer cents for {}", safe(rowref))));
+            }
+        }
+    }
+    if path.starts_with("/reseller/") {
+        for r in &c.records {
+            let rowref = ["booking_ref", "product_id"].iter().find_map(|k| r.get(*k).and_then(Value::as_str)).unwrap_or(path);
+            if r.get("platform").and_then(Value::as_str) != Some("tideline") {
+                return Err(err("vocabulary", format!("platform for {} is not tideline", safe(rowref))));
+            }
+            if r.get("currency").and_then(Value::as_str) != Some(crate::portal::reseller_currency()) {
+                return Err(err("currency", format!("currency for {} is not {}", safe(rowref), crate::portal::reseller_currency())));
+            }
+            for k in ["travellers", "duration_hours"] {
+                if r.get(k).is_some_and(|v| !v.is_null() && !v.is_i64()) {
+                    return Err(err("page_malformed", format!("{k} is not an integer for {}", safe(rowref))));
+                }
+            }
         }
     }
     Ok(())
@@ -106,21 +196,28 @@ pub fn validate_portal(caps: &HashMap<String, PageCapture>) -> Result<(), Captur
         if c.path != p {
             return Err(err("path_mismatch", format!("capture for {p} carries a different path")));
         }
-        let parsed = parse_page(&c.html)?;
-        if Some(parsed.label.as_str()) != expected_label(p) {
-            return Err(err("page_label_mismatch", format!("returned HTML is not the {p} page")));
+        if c.provider == CaptureProvider::PlatformApi {
+            // Structured API capture: no HTML to cross-check; the JSON body must agree with the records.
+            validate_api_page(p, c)?;
+        } else {
+            let parsed = parse_page(&c.html)?;
+            if Some(parsed.label.as_str()) != expected_label(p) {
+                return Err(err("page_label_mismatch", format!("returned HTML is not the {p} page")));
+            }
+            if parsed.records != c.records {
+                return Err(err("extraction_mismatch", format!("extracted records for {p} disagree with the returned HTML")));
+            }
+            if parsed.reference_offers != c.reference_offers {
+                return Err(err("extraction_mismatch", format!("extracted reference offers for {p} disagree with the returned HTML")));
+            }
+            if c.source_updated_at.is_none() || parsed.source_updated_at != c.source_updated_at {
+                return Err(err("source_timestamp_missing", format!("visible source timestamp missing or inconsistent for {p}")));
+            }
         }
-        if parsed.records != c.records {
-            return Err(err("extraction_mismatch", format!("extracted records for {p} disagree with the returned HTML")));
-        }
-        if parsed.reference_offers != c.reference_offers {
-            return Err(err("extraction_mismatch", format!("extracted reference offers for {p} disagree with the returned HTML")));
-        }
-        if c.source_updated_at.is_none() || parsed.source_updated_at != c.source_updated_at {
-            return Err(err("source_timestamp_missing", format!("visible source timestamp missing or inconsistent for {p}")));
-        }
-        if c.records.len() != ROWS_PER_PAGE {
-            return Err(err("row_count", format!("{p} has {} rows, expected {ROWS_PER_PAGE}", c.records.len())));
+        // The pages declare no total row count, so any non-empty page is accepted; a page
+        // truncated relative to the others is refused below, where the order references are compared.
+        if c.records.is_empty() {
+            return Err(err("row_count", format!("{p} shows no rows")));
         }
         let want_offers = usize::from(p == "/merchant/orders");
         if c.reference_offers.len() != want_offers {
@@ -155,7 +252,16 @@ pub fn validate_portal(caps: &HashMap<String, PageCapture>) -> Result<(), Captur
     }
     let (om, bm, sm) = (&keys[0], &keys[1], &keys[2]);
     let oset: BTreeSet<&String> = om.keys().collect();
-    if oset != bm.keys().collect() || oset != sm.keys().collect() {
+    let bset: BTreeSet<&String> = bm.keys().collect();
+    let sset: BTreeSet<&String> = sm.keys().collect();
+    // Fewer order references on one page than on both others, and none missing from it that the
+    // others agree on, is a truncated page rather than disagreeing data.
+    for (p, set, first, second) in [("orders", &oset, &bset, &sset), ("bookings", &bset, &oset, &sset), ("settlements", &sset, &oset, &bset)] {
+        if set.len() < first.len() && set.len() < second.len() && set.is_subset(first) && set.is_subset(second) {
+            return Err(err("row_count", format!("{p} has {} rows, the other pages have {} and {}", set.len(), first.len(), second.len())));
+        }
+    }
+    if oset != bset || oset != sset {
         return Err(err("cross_page_disagreement", "order references differ between pages"));
     }
 

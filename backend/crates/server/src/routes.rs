@@ -23,10 +23,12 @@ use crate::workflow;
 
 type Q = Query<HashMap<String, String>>;
 
+/// Largest body `POST /api/admin/ingest` accepts (transcript text is capped at 256 KiB inside it).
+pub const TRANSCRIPT_BODY_LIMIT: usize = 256 * 1024 + 4096;
+
 pub fn build_app(st: AppState) -> Router {
-    let mut app = Router::new()
+    let app = Router::new()
         .route("/health", get(health))
-        .route("/api/admin/ingest", post(ingest))
         .route("/api/reviews", get(reviews))
         .route("/api/reviews/{id}", get(review))
         .route("/api/reviews/{id}/draft", put(draft_save))
@@ -36,13 +38,34 @@ pub fn build_app(st: AppState) -> Router {
         .route("/api/memory/proposals/{id}/approve", post(proposal_approve))
         .route("/api/orders", get(orders_list))
         .route("/api/orders/{id}", get(order_detail))
+        .route("/api/bookings/{booking_ref}/call", post(crate::calls::start_call).get(crate::calls::call_state))
+        .route("/api/bookings/{booking_ref}/call/import", post(crate::calls::retry_import))
         .route("/api/competitors", get(competitors))
         .route("/api/operator/events", get(events))
         .route("/api/voice/booking", post(voice::booking))
         .route("/api/voice/payment-link", post(voice::payment_link))
         .route("/test-pay/{token}", get(voice::test_pay))
         .route("/merchant/{page}", get(merchant))
+        .route("/reseller/{page}", get(reseller))
+        .route("/api/tourism/bookings", get(tourism_bookings))
+        .route("/api/agents", get(crate::agents::list))
+        .route("/api/agents/runs", get(crate::agents::runs))
+        .route("/api/agents/{id}/run", post(crate::agents::run))
+        .route("/api/agents/{id}/pause", post(crate::agents::pause))
+        .route("/api/sources/overview", get(crate::agents::overview))
         .route("/api/{*rest}", any(api_not_found));
+    // Operator writes that carry transcript text may be larger than application bodies.
+    let ingest_route = Router::new().route("/api/admin/ingest", post(ingest)).layer(axum::extract::DefaultBodyLimit::max(TRANSCRIPT_BODY_LIMIT));
+    let app = app.merge(ingest_route);
+    // Simulated platform API (JSON twin of the merchant and reseller pages) and its scripted drift.
+    let mut app = app.merge(crate::platform_api::routes());
+    // The standalone competitor catalogue: static HTML pages generated on disk (no browser script), under /catalogue/.
+    let site = st.settings.tourism_site.clone().filter(|d| d.join("index.html").exists());
+    if let Some(d) = site {
+        // ServeDir resolves the full request path, so nest it under the prefix. No fallback: a path that
+        // does not exist on disk is 404 (ServeDir itself serves index.html for "/catalogue/").
+        app = app.nest_service("/catalogue", ServeDir::new(&d));
+    }
     let dist = st.settings.frontend_dist.clone().or_else(|| Some(std::path::PathBuf::from("frontend/dist")).filter(|p| p.join("index.html").exists()));
     if let Some(d) = dist.filter(|d| d.join("index.html").exists()) {
         app = app.fallback_service(ServeDir::new(&d).fallback(ServeFile::new(d.join("index.html"))));
@@ -65,6 +88,14 @@ async fn health(State(st): State<AppState>) -> Response {
         axum::Json(json!({"ready": true})).into_response()
     } else {
         (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({"ready": false}))).into_response()
+    }
+}
+
+/// Second synthetic platform (tourism reseller) pages, rendered like the merchant pages.
+async fn reseller(Path(page): Path<String>) -> Response {
+    match pecunia_ingest::portal::render(&format!("/reseller/{page}")) {
+        Some(h) => Html(h).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
@@ -158,7 +189,7 @@ async fn orders_inner(st: &AppState, h: &HeaderMap, snap: Option<&str>) -> Reply
     let r = st.graph(snap).await?;
     let (mut env, freshness) = st.envelope(snap, r.as_ref().map(|x| &x.1));
     let list: Vec<Value> = match &r {
-        Some((g, _)) => order_keys(g).iter().filter_map(|k| orders::summary(g, k, st.settings.eval_date)).collect(),
+        Some((g, _)) => order_keys(g).iter().filter(|k| crate::tourism::is_tourism(g, k) != Some(true)).filter_map(|k| orders::summary(g, k, st.settings.eval_date)).collect(),
         None => vec![],
     };
     let o = env.as_object_mut().unwrap();
@@ -185,19 +216,29 @@ async fn order_inner(st: &AppState, h: &HeaderMap, id: &str, snap: Option<&str>)
     Ok((StatusCode::OK, env))
 }
 
-/// Competitor capture is not part of this build: an honest empty comparison with the envelope.
+async fn tourism_bookings(State(st): State<AppState>, h: HeaderMap, Query(q): Q) -> Response {
+    reply(async {
+        operator(&st, &h)?;
+        st.require_ready()?;
+        let r = st.graph(q.get("snapshot").map(String::as_str)).await?;
+        let (mut env, _) = st.envelope(q.get("snapshot").map(String::as_str), r.as_ref().map(|x| &x.1));
+        let list = match &r {
+            Some((g, _)) => crate::tourism::bookings(g),
+            None => vec![],
+        };
+        env.as_object_mut().unwrap().insert("bookings".into(), json!(list));
+        Ok((StatusCode::OK, env))
+    }
+    .await)
+}
+
+/// Our bookings against the captured public competitor offers, undercuts first (`competitors::read`).
 async fn competitors(State(st): State<AppState>, h: HeaderMap, Query(q): Q) -> Response {
     reply(async {
         operator(&st, &h)?;
         st.require_ready()?;
         let snap = q.get("snapshot").map(String::as_str);
-        let r = st.graph(snap).await?;
-        let (mut env, _) = st.envelope(snap, r.as_ref().map(|x| &x.1));
-        let o = env.as_object_mut().unwrap();
-        o.insert("offers".into(), json!([]));
-        o.insert("policy_version".into(), json!("v1"));
-        o.insert("reason".into(), json!("no_competitor_observations"));
-        Ok((StatusCode::OK, env))
+        Ok((StatusCode::OK, crate::competitors::read(&st, snap).await?))
     }
     .await)
 }

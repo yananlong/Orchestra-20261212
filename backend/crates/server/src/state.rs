@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use pecunia_core::domain::{Clock, HealthRevision, HealthState, PublishedBatch};
-use pecunia_ingest::capture::{CaptureAdapter, FirecrawlCapture, SimulatedCapture};
+use pecunia_ingest::capture::{CaptureAdapter, DEFAULT_PLATFORM_KEY, FirecrawlCapture, PlatformApiCapture, SimulatedCapture};
 use pecunia_ingest::evidence::EvidenceStore;
 use pecunia_ledger::{GatewayClient, Ledger, PORTAL_SOURCE, PORTAL_STALE_AFTER_S};
 use serde_json::{Value, json};
@@ -37,6 +37,10 @@ pub struct Inner {
     /// Voice calls per rolling minute (120; `PECUNIA_VOICE_RATE_LIMIT` overrides it for local measurement only).
     rate_limit: usize,
     pub booking_events: Mutex<VecDeque<Value>>,
+    /// Pull agents: pause flags and the run log (`agents.rs`).
+    pub agents: crate::agents::AgentRegistry,
+    /// Operator-started client calls and the bridge processes they own (`calls.rs`).
+    pub calls: std::sync::Arc<crate::calls::CallRegistry>,
 }
 
 pub type AppState = Arc<Inner>;
@@ -45,6 +49,7 @@ pub async fn build_state(settings: Settings, gateway: GatewayClient, clock: Arc<
     let ledger = Ledger::open(&settings.data_dir.join("ledger"), gateway, clock.clone()).await.map_err(|e| format!("ledger: {e}"))?;
     let evidence = EvidenceStore::new(settings.data_dir.join("evidence"), &settings.evidence_key).map_err(|e| e.to_string())?;
     let store = Store::open(&settings.data_dir)?;
+    let calls = std::sync::Arc::new(crate::calls::CallRegistry::new(crate::calls::CallConfig::from_env(&settings.data_dir)));
     let st = Arc::new(Inner {
         capture_base: RwLock::new(settings.origin.clone()),
         settings,
@@ -58,6 +63,8 @@ pub async fn build_state(settings: Settings, gateway: GatewayClient, clock: Arc<
         rate: Mutex::new(VecDeque::new()),
         rate_limit: std::env::var("PECUNIA_VOICE_RATE_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(120),
         booking_events: Mutex::new(VecDeque::new()),
+        agents: crate::agents::AgentRegistry::new(),
+        calls,
     });
     // A restored failed, unknown or half-finished portal refresh fences every link before readiness.
     let portal_ok = st.ledger.health().latest(PORTAL_SOURCE).is_some_and(|r| r.state == HealthState::Fresh);
@@ -84,10 +91,14 @@ impl Inner {
         *self.capture_base.write().unwrap() = url.trim_end_matches('/').to_owned();
     }
 
-    /// Server's capture seam: `SimulatedCapture` against `/merchant/*` (or ingest's Firecrawl client).
+    /// Server's capture seam: `PlatformApiCapture` against `/platform-api/v1/*` (default), `SimulatedCapture` against `/merchant/*`, or ingest's Firecrawl client.
     pub fn adapter(&self) -> ApiResult<Box<dyn CaptureAdapter>> {
         match self.settings.capture_mode {
             CaptureMode::Simulated => Ok(Box::new(SimulatedCapture::with_clock(&self.capture_base.read().unwrap(), self.clock.clone()))),
+            CaptureMode::PlatformApi => {
+                let key = std::env::var("PECUNIA_PLATFORM_API_KEY").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| DEFAULT_PLATFORM_KEY.to_owned());
+                Ok(Box::new(PlatformApiCapture::with_clock(&self.capture_base.read().unwrap(), &key, self.clock.clone())))
+            }
             CaptureMode::Firecrawl => {
                 let key = self.settings.firecrawl_key.as_deref().ok_or_else(ApiError::unavailable)?;
                 let api = std::env::var("FIRECRAWL_API_URL").unwrap_or_else(|_| "https://api.firecrawl.dev".into());

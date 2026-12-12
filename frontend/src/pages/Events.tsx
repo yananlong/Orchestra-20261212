@@ -7,10 +7,11 @@ export function EventsPage() {
   const { data, error, loading, reload } = useLoad(() => api.orders(), []);
   return (
     <>
-      <h1>Voice activity and test links</h1>
+      <h1>Test links and caller activity</h1>
+      <p className="intro">When a caller asks about a booking by phone, it shows up here. A test link is only a preview of a payment page: nobody is charged and nothing is sent to the customer.</p>
       <ContextBar env={data} />
       <ErrorNote error={error} onRetry={reload} />
-      {loading && !data ? <Loading what="events" /> : null}
+      {loading && !data ? <Loading what="caller activity" /> : null}
       {data ? <VoiceEvents events={data.voice_events} /> : null}
     </>
   );

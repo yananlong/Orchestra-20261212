@@ -28,6 +28,8 @@ async fn serves_frontend_with_spa_fallback_and_portal_pages() {
         firecrawl_key: None,
         demo_codes: Default::default(),
         frontend_dist: Some(dist),
+        tourism_site: None,
+        competitor_config: None,
         gateway_url: None,
         gateway_token: None,
         eval_date: "2026-12-12".parse().unwrap(),

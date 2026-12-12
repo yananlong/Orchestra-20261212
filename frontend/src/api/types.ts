@@ -75,6 +75,8 @@ export interface OrderDetail extends OrderSummary {
   evidence?: Evidence[];
   /** Pickup claims with values; the contract lists only claim IDs, see NOTES.md. */
   claims?: Claim[];
+  /** The tour the booking is for, as the portal names it. Present on newer servers. */
+  product?: { title: string; source: string } | null;
   /** Cost allocations from approved invoices (G1). */
   line_allocations?: LineAllocation[];
   /** Fixed v1 attribution note. */
@@ -125,6 +127,20 @@ export interface Claim {
   evidence_ids: string[];
   freshness?: Freshness | null;
   state: 'unconfirmed' | 'approved' | 'superseded' | string;
+  /** Who made the claim (reseller, portal, a chat alias, a call speaker). Present on newer servers. */
+  asserted_by?: string | null;
+  /** Where in the source the claim was found. Present on newer servers. */
+  locator?: string | null;
+  /** Claims from a client call: when on the call the value was said (ISO time). */
+  stated_at?: string | null;
+  /** What the claim does not state, or why it is marked. */
+  note?: string | null;
+  /** Set when the client's value is not what the agent read back. */
+  marker?: string | null;
+  /** `booking` when the booking's own timezone was used for a time, else `default`. */
+  timezone_source?: string | null;
+  /** Source labels of the other claims that agree with this one on every part it states. */
+  agrees_with?: string[];
 }
 
 export type CaseKind =
@@ -244,6 +260,7 @@ export interface ClassificationItem {
   source_id: string;
   lineage: string | null;
   suggested?: Classification | null;
+  suggested_reason?: string | null;
   approved_class?: Classification | null;
 }
 export type Classification = 'bundle_core' | 'bundle_addon' | 'double_entry' | 'single';
@@ -259,6 +276,9 @@ export interface DecisionRecord {
   reviewer: string;
   decided_at: string;
   approved_value?: PickupValue | null;
+  /** Tour confirmation decisions: the booking details they settle, by field, as the backend stores them. */
+  confirmed_fields?: string[];
+  confirmations?: Record<string, unknown>;
   evidence_ids: string[];
   rationale: string;
   stale?: boolean;
@@ -275,6 +295,29 @@ export interface RuleVersion {
   state: 'proposed' | 'approved';
 }
 
+/** One call from the operator to a client. Times are UTC instants; the phone number is masked. */
+export interface ClientCall {
+  id: string;
+  booking_ref: string;
+  state: 'calling' | 'importing' | 'done' | 'import_failed' | 'failed' | 'stopped' | string;
+  started_at: string | null;
+  finished_at: string | null;
+  started_by: string | null;
+  client_phone: string;
+  exit_code: number | null;
+  /** Why the call or its import did not finish, or null when it did. */
+  error: string | null;
+  /** Where the transcript came from: the bridge's own file or its log. */
+  transcript_source: 'file' | 'bridge_log' | null;
+  imported: Record<string, number> | null;
+  snapshot: string | null;
+}
+
+export interface ClientCallView {
+  booking_ref: string;
+  call: ClientCall | null;
+}
+
 export interface ReviewDetail extends Envelope {
   case: ReviewCaseSummary;
   claims: Claim[];
@@ -286,6 +329,8 @@ export interface ReviewDetail extends Envelope {
   grouped_bill?: GroupedBill | null;
   classification_items?: ClassificationItem[];
   applied_rule?: RuleVersion | null;
+  /** Tour confirmation cases: the booking details whose claims disagree. */
+  conflicted_fields?: string[];
 }
 
 export type DecisionKind =
@@ -293,7 +338,8 @@ export type DecisionKind =
   | 'unit_meaning_case'
   | 'identity_mapping'
   | 'duplicate_bundle_classification'
-  | 'grouped_bill_allocation';
+  | 'grouped_bill_allocation'
+  | 'tour_confirmation_resolution';
 
 export interface PickupDecisionBody {
   kind: 'pickup_resolution';
@@ -330,12 +376,24 @@ export interface AllocationDecisionBody {
   rationale: string;
   dependency_revision: string;
 }
+/** One conflicted detail of a tour booking as the reviewer confirms it: a claim on record, or a pickup time they enter. */
+export type TourConfirmation =
+  | { choice: 'claim'; field: string; claim_id: string }
+  | { choice: 'other_time'; field: string; date: string; time: string; timezone: string };
+export interface TourConfirmationDecisionBody {
+  kind: 'tour_confirmation_resolution';
+  confirmations: TourConfirmation[];
+  evidence_ids: string[];
+  rationale: string;
+  dependency_revision: string;
+}
 export type DecisionBody =
   | PickupDecisionBody
   | UnitMeaningDecisionBody
   | IdentityDecisionBody
   | ClassificationDecisionBody
-  | AllocationDecisionBody;
+  | AllocationDecisionBody
+  | TourConfirmationDecisionBody;
 
 export interface DraftSaveBody {
   text: string;
@@ -375,7 +433,19 @@ export type BatchKind =
   | 'late_invoice'
   | 'grouped_invoice'
   | 'supplier_clarification'
-  | 'refresh';
+  | 'refresh'
+  | 'competitor_catalogue';
+export type CaptureMode = 'catalogue_full' | 'catalogue_listing';
+export interface IngestSource {
+  source_id: string;
+  state: 'captured' | 'failed' | string;
+  mode?: CaptureMode | string;
+  capture_id?: string | null;
+  pages?: number;
+  offers?: number;
+  rejected?: number;
+  error?: string | null;
+}
 export interface IngestResponse {
   batch_id: string;
   snapshot: string;
@@ -383,6 +453,84 @@ export interface IngestResponse {
   captured_at: string | null;
   imported: Record<string, number>;
   new_review_cases: number;
+  sources?: IngestSource[];
+}
+
+/** One competitor offer as `GET /api/competitors` shows it (public external information). */
+export interface CompetitorOfferView {
+  source_id: string;
+  public: boolean;
+  role: string;
+  operator: string | null;
+  title: string;
+  source_url: string;
+  page_url?: string | null;
+  offer_ref: string;
+  price_amount: string;
+  raw_price_text: string;
+  currency: string;
+  price_basis: string;
+  priced_from: string;
+  compared_basis: string;
+  fees_taxes: string;
+  all_in_cents: number;
+  inclusions: string | null;
+  duration_hours: number | null;
+  duration_text: string | null;
+  pickup: string | null;
+  cancellation: string | null;
+  availability: string | null;
+  similarity_group: string | null;
+  capture_provider: string;
+  capture_mode?: string | null;
+  capture_id?: string | null;
+  observed_on?: string[] | null;
+  source_updated_at: string | null;
+  acquired_lower: string | null;
+  acquired_upper: string | null;
+}
+
+export interface CompetitorComparison {
+  booking: {
+    booking_key: string;
+    booking_ref: string;
+    platform: string;
+    booking_status: string | null;
+    product: { product_id: string; title: string | null; state: string };
+    party_size: number | null;
+    party_size_state: string;
+    pickup: { date: string | null; time: string | null; state: string };
+    evidence_ids: string[];
+  };
+  our_price: {
+    amount_cents: number | null;
+    currency: string | null;
+    basis: string;
+    source_updated_at: string | null;
+    acquired_upper: string | null;
+  } | null;
+  match: { kind: 'exact' | 'comparable' | string; basis: string | null; mapping_source: string; candidates: number; refused: Record<string, number> } | null;
+  offer: CompetitorOfferView | null;
+  price_difference_cents: number | null;
+  price_difference_basis: string;
+  verdict: 'exact_cheaper' | 'comparable_cheaper' | 'not_cheaper' | 'not_comparable' | 'withheld' | string;
+  status: 'actionable' | 'non_actionable' | string;
+  reasons: string[];
+  eligibility: { eligible: boolean; reference_age_s: number | null; offer_age_s: number | null; skew_s: number | null } | null;
+}
+export interface CompetitorSourceHealth {
+  source_id: string;
+  state: string;
+  [k: string]: unknown;
+}
+export interface CompetitorList extends Envelope {
+  comparisons: CompetitorComparison[];
+  competitor_sources: CompetitorSourceHealth[];
+  policy_version: string;
+  policy: { max_age_s: number; max_skew_s: number };
+  evaluated_at: string;
+  evaluation_time_basis: string;
+  reason: string | null;
 }
 
 export interface Health {
@@ -396,3 +544,103 @@ export interface TestPayView {
   amount_cents: Cents;
   currency: string;
 }
+
+// ---- Sources overview, pull agents and tour bookings (tracks A/B endpoints) ----
+export type SourceRole = 'record' | 'evidence';
+export interface SourceCard {
+  id: string;
+  name: string;
+  channel: string;
+  role: SourceRole;
+  freshness: Freshness | 'failed' | 'unknown' | string | null;
+  last_captured_at: string | null;
+  rows: number | null;
+  cursor: string | null;
+}
+export interface SourcesOverview {
+  snapshot: string | null;
+  captured_at: string | null;
+  sources: SourceCard[];
+  graph: { nodes_by_label: Record<string, number>; edges: number };
+  outputs: { review_cases: number; conflicted_fields: number };
+}
+
+export type AgentRunStatus = 'ok' | 'failed' | 'skipped' | 'unchanged';
+export interface AgentRunChanges {
+  new_evidence: number;
+  new_claims: number;
+  new_cases: number;
+  new_orders: number;
+  offers_new?: number;
+  offers_updated?: number;
+  price_changes?: number;
+  seats_changes?: number;
+}
+export interface AgentRun {
+  /** Backend run record fields. */
+  agent?: string | null;
+  trigger?: string | null;
+  summary?: string | null;
+  mode?: string | null;
+  baseline?: boolean | null;
+  credits_estimated?: number | null;
+  credits_spent?: number | null;
+  /** Present on entries of the run log. */
+  agent_id?: string | null;
+  agent_name?: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  status: AgentRunStatus | string;
+  snapshot: string | null;
+  changes: AgentRunChanges | null;
+  error_code: string | null;
+}
+export interface Agent {
+  id: string;
+  name: string;
+  kind: string;
+  source: string;
+  schedule_seconds: number;
+  paused: boolean;
+  last_run: AgentRun | null;
+  next_run_at: string | null;
+}
+export interface AgentList { agents: Agent[] }
+export interface AgentRunList { runs: AgentRun[] }
+
+export type TourFieldState = 'confirmed' | 'unconfirmed' | 'conflicted';
+export interface TourClaim {
+  claim_id: string;
+  value: unknown;
+  asserted_by: string | null;
+  locator: string | null;
+  evidence_ids: string[];
+}
+export interface TourField {
+  field: string;
+  state: TourFieldState | string;
+  value: unknown;
+  portal_value?: unknown;
+  confirmed_value?: unknown;
+  /** `operator` when a review decision settled the field, `customer` when the client's confirmations agree. */
+  confirmed_by?: string | null;
+  decision_id?: string | null;
+  claims: TourClaim[];
+  evidence_ids: string[];
+}
+export interface TourBooking {
+  booking_key: string;
+  platform: string;
+  booking_ref: string;
+  booking_status: string | null;
+  status: 'confirmed' | 'awaiting_confirmation' | 'needs_review' | string;
+  product: { product_id: string; title: string | null } | null;
+  travellers: number | null;
+  price_cents: Cents | null;
+  currency: string | null;
+  fields: TourField[];
+  evidence_ids: string[];
+  message_ids: string[];
+  review_case_ids: string[];
+}
+export interface TourBookingList extends Envelope { bookings: TourBooking[] }

@@ -18,6 +18,7 @@ use crate::graph::{Graph, M, i, key, list, s};
 use crate::http::{Reply, cite, clean_text, parse, sha_hex};
 use crate::rules;
 use crate::state::AppState;
+use crate::tourism;
 
 pub fn sc(x: impl Into<String>) -> Scalar {
     Scalar::Str(x.into())
@@ -218,10 +219,27 @@ struct AllocIn {
     amount_cents: i64,
 }
 
+/// One field of a tour booking as the reviewer confirms it: one of the claims on record, or a pickup time they enter.
+#[derive(Deserialize)]
+#[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
+enum Confirmation {
+    Claim { field: String, claim_id: String },
+    OtherTime { field: String, date: String, time: String, timezone: String },
+}
+
+impl Confirmation {
+    fn field(&self) -> &str {
+        match self {
+            Confirmation::Claim { field, .. } | Confirmation::OtherTime { field, .. } => field,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Req {
     PickupResolution { approved_value: PickupVal, evidence_ids: Vec<String>, rationale: String, dependency_revision: String },
+    TourConfirmationResolution { confirmations: Vec<Confirmation>, evidence_ids: Vec<String>, rationale: String, dependency_revision: String },
     UnitMeaningCase { evidence_ids: Vec<String>, rationale: String, dependency_revision: String },
     IdentityMapping { line_id: String, candidate_id: String, evidence_ids: Vec<String>, rationale: String, dependency_revision: String },
     #[serde(alias = "duplicate_classification")]
@@ -234,6 +252,7 @@ impl Req {
     fn common(&self) -> (&[String], &str, &str, &'static str, &'static str) {
         match self {
             Req::PickupResolution { evidence_ids, rationale, dependency_revision, .. } => (evidence_ids, rationale, dependency_revision, "pickup_resolution", "pickup_conflict"),
+            Req::TourConfirmationResolution { evidence_ids, rationale, dependency_revision, .. } => (evidence_ids, rationale, dependency_revision, "tour_confirmation_resolution", "tour_confirmation_conflict"),
             Req::UnitMeaningCase { evidence_ids, rationale, dependency_revision } => (evidence_ids, rationale, dependency_revision, "unit_meaning_case", "unit_mismatch"),
             Req::IdentityMapping { evidence_ids, rationale, dependency_revision, .. } => (evidence_ids, rationale, dependency_revision, "identity_mapping", "identity_ambiguity"),
             Req::DuplicateBundleClassification { evidence_ids, rationale, dependency_revision, .. } => (evidence_ids, rationale, dependency_revision, "duplicate_bundle_classification", "duplicate_classification"),
@@ -271,6 +290,8 @@ pub async fn decide(st: &AppState, actor: &str, idem: &str, cid: &str, body: &By
     let version = case_decisions(&g, &id).len() as i64 + 1;
     let dkey = format!("dec-{id}-{version}");
     let now = st.clock.now().to_rfc3339();
+    // Properties whose key is built at runtime; joined to the others before the node is made.
+    let mut tour_props: Vec<(String, Scalar)> = vec![];
     let mut props: Vec<(&str, Scalar)> = vec![
         ("case_id", sc(&id)), ("kind", sc(kind)), ("version", Scalar::Int(version)), ("reviewer", sc(actor)), ("decided_at", sc(&now)),
         ("rationale", sc(&rationale)), ("evidence_ids", sc(ev.join(","))), ("dependency_revision", sc(dep)),
@@ -296,6 +317,52 @@ pub async fn decide(st: &AppState, actor: &str, idem: &str, cid: &str, body: &By
                 return Err(ApiError::bad_request());
             }
             props.extend([("order_key", sc(&okey)), ("approved_date", sc(&v.date)), ("approved_time", sc(&v.time)), ("approved_timezone", sc(&v.timezone))]);
+            edges.push(mk_edge("DECIDES", nref("Decision", &dkey), nref("Order", &okey)));
+        }
+        Req::TourConfirmationResolution { confirmations, .. } => {
+            let okey = affected.first().cloned().unwrap_or_default();
+            // One decision settles every conflicted field of the booking, each exactly once.
+            let conflicted: BTreeSet<String> = tourism::conflicted_fields(&g, &okey).into_iter().collect();
+            let mut values: BTreeMap<String, Value> = BTreeMap::new();
+            for cf in confirmations {
+                let field = cf.field();
+                if !conflicted.contains(field) || values.contains_key(field) {
+                    return Err(ApiError::bad_request());
+                }
+                let value = match &cf {
+                    Confirmation::Claim { claim_id, .. } => {
+                        let cl = g.get("Claim", claim_id).ok_or_else(ApiError::bad_request)?;
+                        if s(cl, "subject") != Some(okey.as_str()) || s(cl, "field") != Some(field) {
+                            return Err(ApiError::bad_request());
+                        }
+                        tourism::claim_value(cl, field)
+                    }
+                    Confirmation::OtherTime { date, time, timezone, .. } => {
+                        let ok = field == "pickup"
+                            && date.parse::<NaiveDate>().is_ok()
+                            && NaiveTime::parse_from_str(time, "%H:%M").is_ok()
+                            && !timezone.is_empty()
+                            && timezone.len() <= 40
+                            && timezone.chars().all(|c| c.is_ascii_alphanumeric() || "/_+-".contains(c));
+                        if !ok {
+                            return Err(ApiError::bad_request());
+                        }
+                        json!({"date": date, "time": time, "timezone": timezone})
+                    }
+                };
+                values.insert(field.to_owned(), value);
+            }
+            if values.keys().cloned().collect::<BTreeSet<_>>() != conflicted {
+                return Err(ApiError::bad_request());
+            }
+            // Every claim on the confirmed fields must be cited: the decision is made with all sides in view.
+            let needed: BTreeSet<String> = conflicted.iter().flat_map(|f| tourism::sides(f, tourism::claims_on(&g, &okey, f))).filter_map(|c| s(c, "evidence_id").map(str::to_owned)).collect();
+            if !needed.is_subset(&ev.iter().cloned().collect()) {
+                return Err(ApiError::bad_request());
+            }
+            props.push(("order_key", sc(&okey)));
+            props.push(("confirmed_fields", sc(conflicted.iter().cloned().collect::<Vec<_>>().join(","))));
+            tour_props.extend(values.iter().map(|(f, v)| (format!("confirmed_{f}"), sc(&v.to_string()))));
             edges.push(mk_edge("DECIDES", nref("Decision", &dkey), nref("Order", &okey)));
         }
         Req::UnitMeaningCase { .. } => {}
@@ -385,6 +452,8 @@ pub async fn decide(st: &AppState, actor: &str, idem: &str, cid: &str, body: &By
             props.push(("allocation_ids", sc(ids.join(","))));
         }
     }
+    let tour_names: Vec<String> = tour_props.iter().map(|(k, _)| k.clone()).collect();
+    props.extend(tour_names.iter().map(String::as_str).zip(tour_props.into_iter().map(|(_, v)| v)));
     nodes.push(mk_node("Decision", &dkey, props));
     let digest = format!("{id}|{kind}|{version}|{dep}|{rationale}|{}", ev.join(","));
     let pb = publish(st, idem, "decision", &[&digest, &canon(body)], nodes, edges).await?;

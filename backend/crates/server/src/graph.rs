@@ -7,11 +7,11 @@ use serde_json::{Map, Value};
 
 pub type M = Map<String, Value>;
 
-const LABELS: &[&str] = &[
+pub const LABELS: &[&str] = &[
     "Order", "Booking", "Payment", "Claim", "Evidence", "ReviewCase", "PurchaseOrder", "Invoice", "InvoiceLine", "Message",
-    "Decision", "Draft", "KnowledgeRule", "RuleApplication", "Allocation", "ServiceLine",
+    "Decision", "Draft", "KnowledgeRule", "RuleApplication", "Allocation", "ServiceLine", "TourProduct", "Offer", "CanonicalProduct",
 ];
-const RELS: &[&str] = &["FOR_ORDER", "CONCERNS", "CANDIDATE_FOR", "REFERENCES"];
+pub const RELS: &[&str] = &["FOR_ORDER", "CONCERNS", "CANDIDATE_FOR", "REFERENCES", "MATCHES", "OBSERVES"];
 
 pub struct Graph {
     pub snapshot: String,

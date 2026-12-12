@@ -126,7 +126,7 @@ mod tests {
     fn parses_rendered_pages() {
         let p = parse_page(&crate::portal::render("/merchant/bookings").unwrap()).unwrap();
         assert_eq!(p.label, "bookings");
-        assert_eq!(p.records.len(), 5);
+        assert_eq!(p.records.len(), 13);
         assert_eq!(p.records[3]["received_cents"], Value::from(0));
         assert!(p.records[3]["payment_ref"].is_null());
         assert_eq!(p.records[0]["pickup_time"], Value::from("09:00"));
