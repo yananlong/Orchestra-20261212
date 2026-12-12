@@ -1,0 +1,43 @@
+import { useState } from 'react';
+import { Route, Routes } from 'react-router-dom';
+import { getOperatorKey, MOCK } from './api/client';
+import { Layout } from './components/Layout';
+import { SignIn } from './pages/SignIn';
+import { ReviewQueue } from './pages/ReviewQueue';
+import { OrdersPage } from './pages/Orders';
+import { OrderDetailPage } from './pages/OrderDetail';
+import { CaseDetail } from './pages/CaseDetail';
+import { MemoryPage } from './pages/Memory';
+import { ComparePage } from './pages/Compare';
+import { IngestPage } from './pages/Ingest';
+import { EventsPage } from './pages/Events';
+import { TestPayPage } from './pages/TestPay';
+
+function Operator() {
+  const [authed, setAuthed] = useState(MOCK || !!getOperatorKey());
+  if (!authed) return <SignIn onDone={() => setAuthed(true)} />;
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<ReviewQueue />} />
+        <Route path="orders" element={<OrdersPage />} />
+        <Route path="orders/:id" element={<OrderDetailPage />} />
+        <Route path="reviews/:id" element={<CaseDetail />} />
+        <Route path="memory" element={<MemoryPage />} />
+        <Route path="compare" element={<ComparePage />} />
+        <Route path="ingest" element={<IngestPage />} />
+        <Route path="events" element={<EventsPage />} />
+        <Route path="*" element={<p>Page not found.</p>} />
+      </Route>
+    </Routes>
+  );
+}
+
+export function App() {
+  return (
+    <Routes>
+      <Route path="/test-pay/:token" element={<TestPayPage />} />
+      <Route path="*" element={<Operator />} />
+    </Routes>
+  );
+}
