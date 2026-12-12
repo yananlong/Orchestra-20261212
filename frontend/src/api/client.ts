@@ -6,13 +6,19 @@ import type {
 
 export const MOCK: boolean = import.meta.env.VITE_MOCK === '1';
 
+/** Whether the failed request was loading something (GET) or trying to record something. */
+export type ErrorPhase = 'read' | 'write';
+
 export class ApiError extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string) {
+  /** Defaults to 'write' so wording never claims that nothing was attempted. request() sets 'read' for GETs. */
+  phase: ErrorPhase;
+  constructor(status: number, code: string, phase: ErrorPhase = 'write') {
     super(code);
     this.status = status;
     this.code = code;
+    this.phase = phase;
   }
 }
 
@@ -80,7 +86,13 @@ async function request<T>(method: string, path: string, opts: Opts = {}): Promis
   const sig = opts.idempotency ? `${method} ${url} ${JSON.stringify(opts.body ?? null)}` : null;
   if (MOCK) {
     const { mockHandle } = await import('./mock');
-    const r = await mockHandle(method, path, opts.query ?? {}, opts.body);
+    let r: unknown;
+    try {
+      r = await mockHandle(method, path, opts.query ?? {}, opts.body);
+    } catch (e) {
+      if (e instanceof ApiError && method === 'GET') e.phase = 'read';
+      throw e;
+    }
     if (sig) releaseIdempotencyKey(sig);
     return r as T;
   }
@@ -89,6 +101,7 @@ async function request<T>(method: string, path: string, opts: Opts = {}): Promis
   if (key) headers['X-API-Key'] = key;
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   if (sig) headers['Idempotency-Key'] = idempotencyKeyFor(sig);
+  const phase: ErrorPhase = method === 'GET' ? 'read' : 'write';
   let res: Response;
   try {
     res = await fetch(url, {
@@ -100,7 +113,7 @@ async function request<T>(method: string, path: string, opts: Opts = {}): Promis
     });
   } catch {
     // Network failure: keep the idempotency key so a retry reuses it.
-    throw new ApiError(0, 'network');
+    throw new ApiError(0, 'network', phase);
   }
   if (!res.ok) {
     let code = 'unavailable';
@@ -112,7 +125,7 @@ async function request<T>(method: string, path: string, opts: Opts = {}): Promis
     }
     // A definitive answer ends the attempt; 5xx/timeouts keep the key for retry.
     if (sig && res.status < 500 && res.status !== 429) releaseIdempotencyKey(sig);
-    throw new ApiError(res.status, code);
+    throw new ApiError(res.status, code, phase);
   }
   if (sig) releaseIdempotencyKey(sig);
   return (await res.json()) as T;
@@ -145,25 +158,40 @@ export const api = {
     request<TestPayView>('GET', `/test-pay/${encodeURIComponent(token)}`),
 };
 
-/** Operator-facing text for a failed action. Never claims the action happened. */
+export const NOT_FOUND_TEXT = 'We could not find that. It may have been removed, or the link may be wrong.';
+
+/**
+ * Operator-facing text for a failure. Loading failures say the page could not load; failures to
+ * record something say it was not recorded. Neither claims more than we know.
+ */
 export function describeError(e: unknown): string {
   if (!(e instanceof ApiError)) return 'Something went wrong. Nothing was changed.';
   if (e.status === 409 && (e.code === 'stale_dependency' || e.code === 'conflict')) {
     return 'The evidence changed or the request conflicts with current state. Reopen the current evidence and review it again. The action was not recorded.';
   }
+  if (e.status === 404) return `${NOT_FOUND_TEXT} Go back to the review queue.`;
+  if (e.phase === 'read') {
+    switch (e.status) {
+      case 0: return 'We could not load this page because we could not reach the server. Check your connection, then try again.';
+      case 401: case 403: return 'We could not load this page because the operator key was not accepted. Ask the person who gave you this link for a valid key.';
+      case 429: return 'We could not load this page because there were too many requests just now. Wait a moment, then try again.';
+      default: return 'We could not load this page. Nothing was changed. Try again in a moment.';
+    }
+  }
   switch (e.status) {
     case 0: return 'We could not reach the server, so we cannot confirm the action. Trying again is safe: it will not be recorded twice.';
     case 400: return 'The details entered were not accepted. Check each field and try again. The action was not recorded.';
-    case 401: case 403: return 'The operator key was not accepted. Sign in again.';
-    case 404: return 'Not found. The selection was kept.';
+    case 401: case 403: return 'The operator key was not accepted, so the action was not recorded. Ask the person who gave you this link for a valid key.';
     case 422:
       return e.code === 'invalid_allocation'
         ? 'The allocation was rejected. Amounts must conserve exactly. No invoice cost was recognised.'
         : 'The new information was rejected, so nothing changed. The previous version is still in place.';
-    case 429: return 'Too many requests. Try again later.';
-    case 502: case 503: return 'The source or service is unavailable. Try again later.';
+    case 429: return 'There were too many requests just now, so the action was not recorded. Wait a moment, then try again.';
+    case 502: case 503: return 'The source or service is unavailable, so the action was not recorded. Try again in a moment.';
     default: return 'The action was not recorded.';
   }
 }
+export const isNotFound = (e: unknown): boolean => e instanceof ApiError && e.status === 404;
+export const isWriteFailure = (e: unknown): boolean => e instanceof ApiError && e.phase === 'write';
 export const isStale = (e: unknown): boolean =>
   e instanceof ApiError && e.status === 409 && (e.code === 'stale_dependency' || e.code === 'conflict');

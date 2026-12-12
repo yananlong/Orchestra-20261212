@@ -1,15 +1,17 @@
+import { Link } from 'react-router-dom';
 import type { SourceHealth } from '../api/types';
 import { FreshnessBadge } from './ui';
-import { formatTime, friendlyTime, humanize, plainSourceError } from '../lib/format';
+import { canRetryFromUpdatePage, formatTime, friendlyTime, humanize, plainSourceError, sourceImpact } from '../lib/format';
 
 const unk = (v: unknown) => (v === null || v === undefined ? 'Unknown' : String(v));
 
 /** Why a source is not fully up to date, in a sentence. Never invents a reason. */
 function problemText(s: SourceHealth): string {
   const why = plainSourceError(s.error);
-  if (why) return why;
-  if (s.freshness === 'stale') return `Last successful update was ${friendlyTime(s.last_success_at)}, so it may be out of date.`;
-  if (s.freshness === 'failed') return 'The last attempt to read this source did not work.';
+  const impact = sourceImpact(s.source_id, s.label);
+  if (why) return `${why} ${impact}`;
+  if (s.freshness === 'stale') return `Last successful update was ${friendlyTime(s.last_success_at)}. ${impact}`;
+  if (s.freshness === 'failed') return `The last attempt to read this source did not work. ${impact}`;
   return 'Its state is not known yet.';
 }
 
@@ -29,6 +31,7 @@ export function SourceHealthPanel({ sources }: { sources: SourceHealth[] }) {
           {problems.map((s) => (
             <li key={s.source_id}>
               <FreshnessBadge value={s.freshness} /> <strong>{s.label}</strong>. {problemText(s)}
+              {canRetryFromUpdatePage(s.source_id, s.label) ? <> <Link to="/ingest">Try again on the Update data page</Link></> : null}
             </li>
           ))}
         </ul>

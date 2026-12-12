@@ -244,6 +244,7 @@ export interface ClassificationItem {
   source_id: string;
   lineage: string | null;
   suggested?: Classification | null;
+  suggested_reason?: string | null;
   approved_class?: Classification | null;
 }
 export type Classification = 'bundle_core' | 'bundle_addon' | 'double_entry' | 'single';

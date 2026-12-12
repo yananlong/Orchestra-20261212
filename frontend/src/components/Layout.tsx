@@ -1,10 +1,32 @@
-import { NavLink, Outlet, Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { NavLink, Outlet, Link, useLocation } from 'react-router-dom';
 import { clearOperatorKey, MOCK } from '../api/client';
 import { useSnapshotParam } from '../lib/hooks';
 import { MockBadge } from './ui';
 
+const NARROW = '(max-width: 640px)';
+
+/** True on phone-width screens, where the less-used tools fold into a menu. Desktop is never narrow. */
+function useNarrow(): boolean {
+  const query = () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(NARROW) : null);
+  const [narrow, setNarrow] = useState(() => query()?.matches ?? false);
+  useEffect(() => {
+    const mq = query();
+    if (!mq) return;
+    const on = () => setNarrow(mq.matches);
+    on();
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, []);
+  return narrow;
+}
+
 export function Layout() {
   const { snapshot, withSnapshot } = useSnapshotParam();
+  const narrow = useNarrow();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { pathname } = useLocation();
+  useEffect(() => { setMoreOpen(false); }, [pathname]);
   const nav: [string, string][] = [
     ['/', 'Review queue'],
     ['/orders', 'Orders'],
@@ -12,10 +34,15 @@ export function Layout() {
   ];
   // Setup and history tools sit apart from the everyday pages.
   const tools: [string, string][] = [
-    ['/compare', 'Compare snapshots'],
+    ['/compare', 'Compare versions'],
     ['/memory', 'Company memory'],
-    ['/ingest', 'Ingest'],
+    ['/ingest', 'Update data'],
   ];
+  const toolLinks = tools.map(([to, label]) => (
+    <NavLink key={to} to={to === '/compare' || to === '/ingest' ? to : withSnapshot(to)} end={false} className="nav-tool">
+      {label}
+    </NavLink>
+  ));
   return (
     <>
       <a className="skip" href="#main">Skip to main content</a>
@@ -37,12 +64,17 @@ export function Layout() {
               {label}
             </NavLink>
           ))}
-          <span className="nav-group muted">More tools</span>
-          {tools.map(([to, label]) => (
-            <NavLink key={to} to={to === '/compare' || to === '/ingest' ? to : withSnapshot(to)} end={false} className="nav-tool">
-              {label}
-            </NavLink>
-          ))}
+          {narrow ? (
+            <details className="nav-more" open={moreOpen} onToggle={(e) => setMoreOpen(e.currentTarget.open)}>
+              <summary>More tools</summary>
+              <div className="nav-more-body">{toolLinks}</div>
+            </details>
+          ) : (
+            <>
+              <span className="nav-group muted">More tools</span>
+              {toolLinks}
+            </>
+          )}
         </nav>
       </header>
       <main id="main" tabIndex={-1} className="shell">

@@ -1,51 +1,90 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import type { BatchKind, IngestResponse } from '../api/types';
 import { ErrorNote, Section } from '../components/ui';
 import { useAction, useSnapshotParam } from '../lib/hooks';
-import { formatTime } from '../lib/format';
+import { friendlyTime } from '../lib/format';
+import { batchLabel, importedText, knownVersions, newCasesText, rememberVersion } from '../lib/plain';
 
 const BATCHES: { kind: BatchKind; label: string; help: string }[] = [
-  { kind: 'baseline', label: 'Baseline', help: 'Capture all portal pages and import bundled chats, POs and evidence.' },
-  { kind: 'late_invoice', label: 'Late invoice', help: 'Add I1 to the 4471 PO and prepare its draft.' },
-  { kind: 'grouped_invoice', label: 'Grouped invoice', help: 'Import G1 after rule approval.' },
-  { kind: 'supplier_clarification', label: 'Supplier clarification', help: 'Import the staged G1 response as evidence for review.' },
-  { kind: 'refresh', label: 'Refresh portal', help: 'Recapture all portal pages.' },
+  { kind: 'baseline', label: 'Load the starting orders', help: 'Reads all five orders from the booking portal and brings in the saved chats, supplier orders and documents that go with them. Do this first.' },
+  { kind: 'late_invoice', label: 'Add the late supplier invoice', help: 'Adds the supplier invoice that arrived late for booking 4471 and prepares a draft question to the supplier.' },
+  { kind: 'grouped_invoice', label: 'Add the shared supplier invoice', help: 'Adds one supplier bill that covers several bookings. Use it after the reusable rule has been approved.' },
+  { kind: 'supplier_clarification', label: 'Add the supplier’s reply', help: 'Adds the supplier’s answer about that shared bill as evidence for you to review.' },
+  { kind: 'refresh', label: 'Re-read the booking portal', help: 'Reads every portal page again to pick up anything that changed.' },
 ];
 
 export function IngestPage() {
   const { snapshot } = useSnapshotParam();
   const action = useAction();
-  const [last, setLast] = useState<{ kind: BatchKind; res: IngestResponse } | null>(null);
+  const [last, setLast] = useState<{ kind: BatchKind; res: IngestResponse; previous: string | null } | null>(null);
+  const [asking, setAsking] = useState<BatchKind | null>(null);
   const readOnly = !!snapshot;
+  const chosen = BATCHES.find((b) => b.kind === asking) ?? null;
+
   async function go(kind: BatchKind) {
     setLast(null);
+    setAsking(null);
+    const prev = knownVersions().at(-1)?.id ?? null;
     const res = await action.run(() => api.ingest(kind));
-    if (res) setLast({ kind, res });
+    if (res) {
+      rememberVersion({ id: res.snapshot, label: batchLabel(kind), at: res.submitted_at });
+      setLast({ kind, res, previous: prev && prev !== res.snapshot ? prev : null });
+    }
   }
   return (
     <>
-      <h1>Ingest controls</h1>
-      {readOnly ? <p className="note note-pending" role="status">Historical view: ingestion is read-only.</p> : null}
-      <Section title="Import a batch">
+      <h1>Update data</h1>
+      <p>Use this page to bring new information into Pecunia, such as portal orders and supplier invoices, so the review queue and every figure are up to date.</p>
+      {readOnly ? (
+        <p className="note note-pending" role="status">
+          You are looking at an older saved version, so nothing can be updated here. To continue: open this page without a version selected.
+        </p>
+      ) : null}
+      <Section title="Choose what to bring in">
         <ul className="plain batches">
           {BATCHES.map((b) => (
             <li key={b.kind}>
-              <button type="button" disabled={readOnly || action.busy} onClick={() => go(b.kind)}>{b.label}</button>
+              <button type="button" disabled={readOnly || action.busy} onClick={() => setAsking(b.kind)}>{b.label}</button>
               <span className="muted"> {b.help}</span>
             </li>
           ))}
         </ul>
+        {chosen && !readOnly ? (
+          <div className="confirm" role="group" aria-label="Confirm the update">
+            <p><strong>{chosen.label}?</strong> This adds a new saved version of the data and may add cases to the review queue. Earlier versions stay available for comparison.</p>
+            <button type="button" className="primary" disabled={action.busy} onClick={() => go(chosen.kind)}>Yes, update the data</button>
+            {' '}
+            <button type="button" onClick={() => setAsking(null)}>Cancel</button>
+          </div>
+        ) : null}
         <div aria-live="polite">
-          {action.busy ? <p>Publishing batch…</p> : null}
+          {action.busy ? <p>Updating the data… this can take a little while.</p> : null}
           <ErrorNote error={action.error} />
           {last ? (
             <div className="note note-ok">
-              <p>Batch {last.res.batch_id} published ({last.kind}).</p>
-              <p>Snapshot {last.res.snapshot} · submitted {formatTime(last.res.submitted_at)} · captured {formatTime(last.res.captured_at)}</p>
-              <p>New review cases: {last.res.new_review_cases}. Imported: {Object.entries(last.res.imported).map(([k, v]) => `${k} ${v}`).join(', ')}.</p>
+              <p><strong>Update published:</strong> {batchLabel(last.kind)}.</p>
+              <p>Brought in {importedText(last.res.imported)}. {newCasesText(last.res.new_review_cases)}</p>
+              <p>
+                Saved {friendlyTime(last.res.submitted_at)}
+                {last.res.captured_at ? `; portal read ${friendlyTime(last.res.captured_at)}` : '; the portal was not read in this update'}.
+              </p>
+              <p>
+                <Link to="/">Open the review queue</Link>
+                {last.previous ? <>{' · '}<Link to={`/compare?a=${encodeURIComponent(last.previous)}&b=${encodeURIComponent(last.res.snapshot)}&order=harbor-4471`}>See what changed since the previous update</Link></> : null}
+              </p>
+              <details className="tech">
+                <summary>Technical details</summary>
+                <div className="tech-body">
+                  <span>Batch {last.res.batch_id} ({last.kind})</span>
+                  <span>Snapshot {last.res.snapshot}</span>
+                </div>
+              </details>
             </div>
-          ) : null}
+          ) : (
+            !action.busy && !action.error ? <p className="muted">Nothing here yet — the result of your update will appear here.</p> : null
+          )}
         </div>
       </Section>
     </>

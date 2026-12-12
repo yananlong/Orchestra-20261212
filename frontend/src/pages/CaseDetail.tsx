@@ -1,11 +1,11 @@
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import {
-  AllocationForm, ClassifyForm, CitedDecision, DraftEditor, PickupForm, ReadOnlyNote,
+  AllocationForm, ClassifyForm, CitedDecision, DraftEditor, Excerpts, PickupForm, ReadOnlyNote,
 } from '../components/forms';
 import { ContextBar, ErrorNote, EvidenceList, Loading, Money, Section, StatusPill } from '../components/ui';
 import { useLoad, useSnapshotParam } from '../lib/hooks';
-import { formatMoney, formatTime, humanize, isReadOnly } from '../lib/format';
+import { caseStateText, formatMoney, formatTime, isReadOnly } from '../lib/format';
 import { ClaimCard } from './OrderDetail';
 
 export function CaseDetail() {
@@ -14,6 +14,7 @@ export function CaseDetail() {
   const { data, error, loading, reload } = useLoad(() => api.review(id, snapshot), [id, snapshot]);
   const readOnly = isReadOnly(data?.freshness);
   const c = data?.case;
+  const isUnit = c?.kind === 'unit_meaning';
   const evOptions = (data?.evidence ?? []).map((e) => ({ id: e.evidence_id, label: `${e.evidence_id} · ${e.locator}` }));
   return (
     <>
@@ -25,15 +26,21 @@ export function CaseDetail() {
       {data && c ? (
         <>
           <p>
-            <StatusPill text={humanize(c.state)} tone={c.state === 'resolved' ? 'ok' : 'pending'} />{' '}
+            <StatusPill text={caseStateText(c.state)} tone={c.state === 'resolved' ? 'ok' : 'pending'} />{' '}
             {c.amount_cents !== null && c.amount_cents !== undefined ? <>Difference <Money cents={c.amount_cents} /> · </> : null}
             {c.order_id ? <Link to={withSnapshot(`/orders/${c.order_id}`)}>Booking {c.booking_ref}</Link> : null}
           </p>
           <div className="two-col">
             <div>
-              <Section title="Claims">
-                {data.claims.length ? <ul className="claims">{data.claims.map((cl) => <ClaimCard key={cl.claim_id} c={cl} />)}</ul> : <p className="muted">No claims for this case.</p>}
-              </Section>
+              {isUnit ? (
+                <Section title="What the supplier's documents say">
+                  <Excerpts items={data.evidence} />
+                </Section>
+              ) : data.claims.length ? (
+                <Section title="Claims">
+                  <ul className="claims">{data.claims.map((cl) => <ClaimCard key={cl.claim_id} c={cl} />)}</ul>
+                </Section>
+              ) : null}
               {data.grouped_bill ? (
                 <Section title={`Grouped bill ${data.grouped_bill.invoice_id}`}>
                   <p>
@@ -58,7 +65,8 @@ export function CaseDetail() {
                 </Section>
               ) : null}
               {data.classification_items ? (
-                <Section title="Rows side by side">
+                <details className="tech">
+                  <summary>Technical details: source rows</summary>
                   <div className="scroll" role="region" aria-label="Classification rows" tabIndex={0}>
                   <table>
                     <thead><tr><th scope="col">Row</th><th scope="col">Service</th><th scope="col">Order</th><th scope="col">Source</th><th scope="col">Lineage</th></tr></thead>
@@ -69,16 +77,18 @@ export function CaseDetail() {
                     </tbody>
                   </table>
                   </div>
-                </Section>
+                </details>
               ) : null}
               {data.applied_rule ? (
                 <Section title="Applied rule version">
                   <p>{data.applied_rule.rule_id} v{data.applied_rule.version}: unit means vehicle. Evidence {data.applied_rule.evidence_ids.join(', ')}.</p>
                 </Section>
               ) : null}
-              <Section title="Evidence">
-                <EvidenceList items={data.evidence} />
-              </Section>
+              {isUnit ? null : (
+                <Section title="Evidence">
+                  <EvidenceList items={data.evidence} />
+                </Section>
+              )}
             </div>
             <div>
               <Section title="Review and decide">
@@ -96,7 +106,7 @@ export function CaseDetail() {
                   <PickupForm caseId={c.id} claims={data.claims} dependencyRevision={c.dependency_revision} readOnly={readOnly} onDone={reload} onReload={reload} />
                 ) : null}
                 {c.kind === 'unit_meaning' ? (
-                  <CitedDecision caseId={c.id} kind="unit_meaning_case" evidenceOptions={evOptions} dependencyRevision={c.dependency_revision} readOnly={readOnly} onDone={reload} onReload={reload} submitLabel="Resolve this case" intro="This corrects the case only. A reusable rule is proposed separately under Company memory." />
+                  <CitedDecision caseId={c.id} kind="unit_meaning_case" evidenceOptions={evOptions} evidence={data.evidence} dependencyRevision={c.dependency_revision} readOnly={readOnly} onDone={reload} onReload={reload} submitLabel="Resolve this case" intro="This corrects the case only. A reusable rule is proposed separately under Company memory." />
                 ) : null}
                 {c.kind === 'grouped_bill' && data.grouped_bill ? (
                   <>
