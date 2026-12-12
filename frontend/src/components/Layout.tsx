@@ -19,7 +19,6 @@ export function Layout() {
       <header className="topbar">
         <div className="shell topbar-inner">
           <Link to="/" className="brand">Pecunia</Link>
-          <span className="pill pill-neutral">Synthetic data</span>
           <MockBadge />
           {snapshot ? <span className="pill pill-pending">Snapshot {snapshot.slice(0, 10)} · read-only</span> : <span className="muted">Latest</span>}
           <span className="spacer" />
