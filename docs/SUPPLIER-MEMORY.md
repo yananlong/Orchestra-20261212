@@ -55,7 +55,7 @@ Keep embeddings of source passages and join them to graph nodes by evidence ID. 
 
 Agents propose facts and edges, such as "Rui is the person to call for urgent changes", with `confidence` and `asserted_by`. A person approves them. Keep inferred and confirmed facts in separate labels so unconfirmed guesses never feed a calculation. This matches the track line "Agents do the work. A person signs."
 
-## Input sources
+## Additional input sources
 
 Everything below goes through the same ingest path as chats: normalise, strip personal data, write to the encrypted store, then load tokens and evidence pointers into TuringDB. One ingest is one commit.
 

@@ -1,5 +1,7 @@
 # Initial Idea Exploration
 
+> Historical exploration only. The [demo architecture](architecture.md), [restricted voice contract](api-contract.md) and [delivery plan](demo-and-delivery.md) supersede this draft. The demo uses synthetic data, a browser call and an operator-visible no-money test link; booking changes, SMS, staff voice queries and supplier calls are outside its baseline. No application or integration is implemented yet.
+
 I'll map your Pecunia idea onto the hackathon perks and give you a build plan that fits before the 18:15 code freeze. First, a quick check on TuringDB's current interface.
 
 Pecunia fits the **Enterprise** stream best. Your strongest story is "one ledger of truth across messy channels, with agents working on top of it," and the voice agent is the demo moment. Here's how I'd build it in the roughly 5 hours you have left.
@@ -8,7 +10,7 @@ Pecunia fits the **Enterprise** stream best. Your strongest story is "one ledger
 
 | Perk | Use in Pecunia |
 |---|---|
-| **PolyAI** | The phone agent. Customers call to ask "where's my order or booking?" or to change a booking. The agent calls your API, which looks the answer up in the graph. |
+| **PolyAI** | A proposed browser-call agent answers verified customer booking status and balance through the restricted API. Booking changes are outside the baseline. |
 | **Modal** | Runs the backend: the hourly ingest jobs, a step that strips personal data, reading text out of attachments, and the web endpoint PolyAI calls. |
 | **Firecrawl** | Pulls your listings, prices and order pages from the sales platforms into the graph. Without it you're missing the platform side of settlement. |
 | **fal** | Optional. Transcribes WhatsApp voice notes from suppliers, which are common in these chats. |
@@ -54,8 +56,8 @@ Store the result as a weighted `ATTRIBUTED_TO` edge. That makes every commission
 
 ## Handling sensitive data
 
-- **Strip personal data at ingest, before anything reaches the graph.** Presidio or a small named-entity model on Modal can replace names, phone numbers, passport numbers and card numbers with tokens such as `CUST_PHONE_8f2a`. The graph and the agents only ever see tokens. The raw text goes to an encrypted store.
-- **Never take card details over the phone.** The voice agent sends a payment link instead. This keeps you out of card-security compliance (PCI) scope and makes a good line for the pitch.
+- **Strip personal data at ingest, before anything reaches the graph.** Presidio or a small named-entity model on Modal can replace names, phone numbers, passport numbers and card numbers with tokens such as `CUST_PHONE_8f2a`. Automated detection can miss personal data; the proposed store and controls require evaluation before real data is used.
+- **Never take card details over the phone.** The synthetic demo uses an operator-visible no-money test link. Hosted payment processing does not automatically remove PCI responsibilities; see [PCI SSC FAQ 1092](https://www.pcisecuritystandards.org/faqs/1092/).
 
 ## A WhatsApp and WeChat caveat
 
@@ -68,7 +70,7 @@ For the demo, ingest **exported chats** (WhatsApp's "Export chat" gives you a .t
 Build one end-to-end flow and nothing else:
 1. Ingest a supplier WhatsApp export and a customer platform chat in JSON. Both land in TuringDB, linked to the same order.
 2. The dashboard shows the order's margin, the commission split with the evidence messages, and **one flagged mismatch**: the supplier invoice is €40 more than the agreed price in the chat.
-3. **Live call** to the PolyAI number: "Hi, I'm checking on booking 4471." The agent fetches the status through your Modal endpoint, answers, and texts a payment link for the balance.
+3. **Proposed live browser call:** verify booking 4471 and a synthetic code; return permitted status and balance, and show a requested no-money test link on the operator dashboard.
 
 ## Timeline to 18:15
 

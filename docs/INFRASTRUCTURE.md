@@ -1,6 +1,6 @@
 # Infrastructure
 
-> Early notes. The hourly-snapshot ingest described below is superseded for the demo by the [architecture](architecture.md) (manual captures, review queue, company memory). Where they differ, the architecture wins.
+> Historical exploration, not an implemented stack or setup guide. The [architecture](architecture.md), [API contract](api-contract.md), and [demo plan](demo-and-delivery.md) govern the demo: manual captures, review queue, company memory, a restricted browser call and no-money test link. Earlier hourly ingestion and React workflows below are proposals only.
 
 ## Front-end
 
@@ -17,23 +17,23 @@
 | **TuringDB** | Graph database with git-like versioning. Edits happen inside a "change" and are committed; each hourly ingest is one commit, so any past state can be queried ("what did we know when this commission was paid?"). Install with `pip install turingdb`; queries are a dialect of Cypher (Neo4j's query language); results come back as pandas DataFrames |
 | **Modal** | Runs the back-end: hourly ingest jobs, personal-data stripping, reading text out of attachments (OCR), and the web endpoint the voice agent calls |
 | **Firecrawl** | Pulls listings, prices and order pages from the sales platforms into the graph |
-| **PolyAI** | The phone agent. Customers call to ask "where's my order or booking?" or to change a booking; the agent calls the Modal endpoint, which looks the answer up in TuringDB, then texts a payment link |
+| **PolyAI** | Proposed browser-call agent for verified customer status and balance; the requested no-money test link is visible to the operator. Booking writes, SMS and supplier calls are outside the baseline. |
 | **fal** | Transcribes WhatsApp voice notes from suppliers |
 | **brox.ai** | Digital twins of target customers to test the pitch on while building |
-| **Presidio / small NER model** | Strips personal data at ingest on Modal — names, phone numbers, passport numbers, card numbers become tokens like `CUST_PHONE_8f2a`. Runs before anything reaches the graph |
-| **Encrypted store** | Holds the raw text. The graph and the agents only ever see tokens |
+| **Presidio / small NER model** | Proposed detection and tokenization step; automated detection can miss sensitive information. |
+| **Encrypted store** | Proposed evidence storage; additional controls and evaluation are needed before handling real personal data. |
 
 ## Architecture
 
 ```
 Platform chat JSON ─┐
-WhatsApp/WeChat ────┼─► Ingest (Modal, hourly) ─► Normalize ─► Strip personal data ─► TuringDB
+WhatsApp/WeChat ────┼─► Ingest (Modal, hourly) ─► Normalize ─► Attempt de-identification ─► TuringDB
 Platform listings ──┘   (Firecrawl, OCR, voice-note transcripts)    │ raw data → encrypted store
 (Firecrawl)                                                         ▼
                                      Agents: voice (PolyAI) · chat · reconciliation · attribution
 ```
 
-Planned additional inputs beyond chat and voice (spreadsheets, Word and PDF, decks, email, Google Workspace and Microsoft 365, BI, ERP and CRM) are listed in [Supplier memory](SUPPLIER-MEMORY.md#input-sources). They share the same ingest path.
+Planned additional inputs beyond chat and voice (spreadsheets, Word and PDF, decks, email, Google Workspace and Microsoft 365, BI, ERP and CRM) are listed in [Supplier memory](SUPPLIER-MEMORY.md#additional-input-sources). They share the same ingest path.
 
 The React + Vite + TypeScript front-end talks to the Modal web endpoint, which reads from and writes to TuringDB.
 
@@ -67,9 +67,9 @@ The aim is to use every partner product with a known role where it does real wor
 | **VASA** (design partner) | Visual system for the dashboard ([Visual system](DESIGN.md)) | 3 months |
 | **Originator** | Session capture for the bonus prize. Turn it on at the start | £500 |
 
-## Local development
+## Local development (proposed, not available)
 
-Everything should run on a laptop with `npm run dev`, with no deploy step. The back-end runs locally and talks to the same partner services through API keys.
+No application, `package.json`, `requirements.txt`, `.env.example`, setup scripts or seed commands exist in this repository. The following historical React/Vite workflow is illustrative only and is not the Jinja demo runtime. Do not run these commands as if they were implemented.
 
 ```
 npm run dev
@@ -80,11 +80,11 @@ npm run dev
       └─ encrypted store   local directory ./.data/evidence (git-ignored)
 ```
 
-**Setup**
+**Proposed setup, once the missing artifacts are implemented**
 
 1. `npm install` and `pip install -r requirements.txt` (includes `turingdb`).
 2. Copy `.env.example` to `.env` and fill in the partner keys: `FIRECRAWL_API_KEY`, `FAL_KEY`, `POLYAI_*`, `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET`, `BROX_*`, and the evidence-store encryption key. `.env` is git-ignored. Never commit keys.
-3. `npm run seed` loads the synthetic fixture (customers, suppliers, orders, chats, spreadsheets) into a fresh local TuringDB.
+3. A future seed command could load permitted synthetic chat and document fixtures. Portal facts must come only from live Firecrawl capture of the synthetic HTML, never a seed script.
 4. `npm run dev` starts both processes. The Vite dev server proxies `/api` to port 8000, so the front-end uses relative URLs in development and in production.
 
 **Suggested scripts**
@@ -93,7 +93,7 @@ npm run dev
 |---|---|
 | `npm run dev` | Vite and the API with reload, started together (for example with `concurrently`) |
 | `npm run dev:modal` | The API through `modal serve`, for a public development URL with hot reload |
-| `npm run seed` | Reset and load synthetic fixtures. Also the recovery path if the local graph is corrupted |
+| `npm run seed` | Proposed synthetic fixture loader; never seeds portal facts and is not an established recovery path |
 | `npm run ingest -- <file>` | Run one file or export through the ingest path by hand |
 | `npm run test` | Unit tests plus a check that the fixture produces the expected €40 mismatch |
 | `npm run typecheck` | `tsc --noEmit` over the API types |
@@ -105,9 +105,9 @@ npm run dev
 - **Firecrawl** and **fal** make real, billed calls from the local back-end. Add a `MOCK_PARTNERS=1` switch that replays recorded fixtures, so UI work does not burn credits. Live runs are still needed for the demo checks in [Product](PRODUCT.md).
 - **Single-writer TuringDB.** The embedded store allows one process at a time ([architecture](architecture.md#runtime)). Stop the dev server before running `seed` or `ingest`, or route them through the API.
 
-**Relationship to the demo scope.** [README](README.md#relationship-to-the-event-notes) puts the React build outside the critical path of the five-hour demo, which uses Jinja and a small amount of JavaScript. The Vite plus FastAPI setup above is for the fuller build. If time is short, serve the demo from the same FastAPI app and keep the `npm run dev` workflow for the front-end only.
+**Relationship to the demo scope.** [README](README.md#relationship-to-the-event-notes) puts the proposed React build outside the demo, which uses FastAPI, Jinja and a small amount of JavaScript in one process. Neither workflow exists yet.
 
 ## Sensitive-data rules
 
-- Personal data is stripped at ingest, before anything reaches the graph. The graph and the agents only ever see tokens; raw text goes to the encrypted store.
-- Never take card details over the phone — the voice agent sends a payment link instead, keeping the project out of PCI scope.
+- The demo uses synthetic customer, chat and invoice data. Proposed automated de-identification can miss sensitive data; it does not establish that only tokens reach downstream systems. Cloud transcription sends audio to the provider before transcript redaction. See [Presidio limitations](https://presidio.dataprivacystack.org/faq/). Real data requires separately evaluated protections.
+- The no-money test link has no payment form and does not move money. A hosted payment link does not automatically eliminate PCI responsibilities: consult the provider and applicable compliance-accepting entity, as described by [PCI SSC FAQ 1092](https://www.pcisecuritystandards.org/faqs/1092/). Verify recording notices and consent for the actual provider configuration before recording real calls; the demo does not require recording.

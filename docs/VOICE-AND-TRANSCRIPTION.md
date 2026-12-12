@@ -1,92 +1,19 @@
-# Voice, Calls and Local Transcription
+# Voice and transcription notes
 
-Notes on what we can legitimately access from WhatsApp, how to transcribe locally on a Mac and relay the result onward, and ideas for the PolyAI voice agent.
+These are exploratory notes, not an implemented integration. The [architecture](architecture.md), [API contract](api-contract.md) and [demo plan](demo-and-delivery.md) govern the baseline. All operational customer, chat, invoice and call content in the demo is synthetic.
 
-## 1. What works and what doesn't
+## Customer browser call
 
-**Works**
-- **Chats:** WhatsApp "Export chat" gives a .txt file plus media. Modal parses it hourly (already in the plan).
-- **Voice notes:** fal (or a local model, see section 2) transcribes the audio files.
-- **Connecting to the graph:** transcripts go through Normalize, then Strip personal data, then TuringDB, as `Message` and `Attachment` nodes linked to the `Conversation` and `Order`. A supplier saying "€40 extra" in a voice note can feed the mismatch flag.
+The intended live voice integration is a PolyAI browser call, with no phone number or SMS required. The agent collects booking `4471` and a synthetic verification code as strings, then calls the [restricted booking endpoint](api-contract.md#booking-verification). Only after successful verification and a fresh portal capture may it say that the booking is confirmed and the balance is €300.00. Pickup is independently unconfirmed while the 09:00 and 09:30 claims conflict; the agent must not read either claim as a confirmed time.
 
-**Doesn't work as stated**
-- **Live WhatsApp calls:** There is no official way to record or intercept them. They are end-to-end encrypted, and the Business Cloud API only supports calling in limited ways. Tools that scrape personal accounts or record calls break WhatsApp's terms and get numbers banned.
-- **Live chat access on a personal account:** Same problem. Only the Business Cloud API is legitimate, and it needs a business number and setup time.
+If the caller asks for the no-money test link, the agent calls the [test-link endpoint](api-contract.md#test-payment-link) and says the link is available on the operator dashboard. The link has no payment form and cannot move money. It is not texted or otherwise delivered by this flow. A failed verification or stale portal withholds the affected facts and link.
 
-**Instead**
-1. Ingest exported chats and voice-note files for the demo. Present live integration as "official API connectors".
-2. Use PolyAI calls (a number we control) as the call source. Transcribe them and store them as `Conversation` nodes.
-3. For supplier calls, ask the supplier to send a voice note or recording.
+The customer voice API does not expose operator data, staff or commission queries, supplier information, transcripts, settlement or margins. Booking writes, SMS, outbound messaging and supplier calls are outside the baseline and are not authorized by this design. Draft approval means ready for manual sending, not sent or resolved. A separate supplier browser role-play remains undecided and cannot imply outbound call authority.
 
-## 2. Local transcription on a Mac (Apple Silicon)
+## Exploratory transcription
 
-| Tool | Notes |
-|---|---|
-| **whisper.cpp** | Uses Metal. `brew install whisper-cpp`. Fast, simple CLI. |
-| **mlx-whisper** | `pip install mlx-whisper`. Python-friendly and quick on M-series chips. |
-| **MacWhisper** | GUI app. Drag a file in or watch a folder. Zero setup. |
-| **faster-whisper** | CPU-only on Mac. Fallback only. |
+Local transcription tools such as whisper.cpp or mlx-whisper may later process appropriately authorized voice-note files before optional de-identification. These tools, watchers, ingest endpoints and production data handling are **proposals**, not existing setup or demo requirements. A cloud transcription provider receives audio before any subsequent transcript redaction. Local processing can reduce exposure, but neither it nor automated redaction guarantees that sensitive content stays local or that all personal data is found. [Presidio's FAQ](https://presidio.dataprivacystack.org/faq/) explicitly notes false negatives; evaluate recognizers and use additional controls before handling real data. The demo uses synthetic inputs and does not rely on a privacy guarantee.
 
-Use a `small` or `medium` model for speed, `large-v3-turbo` for accuracy. WhatsApp .opus files need an `ffmpeg` conversion to wav first.
+Recording, consent, retention and any provider notice must be verified for the actual provider configuration and applicable context before real calls are recorded. Do not assume a provider supplies a notice or that a proposed notice establishes consent. Recording is not needed for the baseline browser demonstration.
 
-### Relay pipeline
-
-```
-Audio/export folder ─► whisper (local) ─► Presidio strip (local) ─► POST to Modal endpoint ─► TuringDB
-         └─► raw audio + raw text stay on the Mac (encrypted folder)
-```
-
-A watcher script does this:
-1. Watch `~/pecunia-inbox/` (`watchdog` or `fswatch`).
-2. Run `ffmpeg`, then `mlx_whisper`, to get a transcript with timestamps.
-3. Run Presidio locally, so only tokens such as `CUST_PHONE_8f2a` leave the machine.
-4. `POST` the JSON to the Modal ingest endpoint with a bearer token.
-
-If the receiver runs on the Mac, expose it with `cloudflared tunnel` or `ngrok`.
-
-### Getting audio in
-
-**Voice notes and chats (no restrictions)**
-- WhatsApp "Export chat → Include media" gives the .txt and the .opus files.
-- Or save voice notes from WhatsApp Desktop into the inbox folder.
-
-**Calls (needs everyone's consent)**
-- **WhatsApp Desktop on the Mac:** route system audio and mic through BlackHole or Loopback into an aggregate device, record with `ffmpeg` or QuickTime, then drop the file in the inbox.
-- **Phone call on speaker:** put the Mac next to the phone and record with Voice Memos or `ffmpeg`. Lower quality, no setup.
-- **Regular iPhone calls (iOS 18.1+):** built-in call recording announces itself to the other party. It does not work for WhatsApp calls.
-- **Calls through our own number (PolyAI or Twilio):** clean recording and transcript, and the provider handles the "this call is recorded" notice. The most reliable route.
-
-**Consent:** In many places everyone on the call must agree to a recording. Say so at the start of the call and keep that on the recording.
-
-Transcripts contain names and phone numbers. Run them through the personal-data stripping step before they reach the graph, as INFRASTRUCTURE.md requires.
-
-## 3. PolyAI ideas
-
-### Core demo (build first)
-1. **Order or booking status.** "I'm checking on booking 4471." PolyAI calls the Modal endpoint, which looks it up in TuringDB and reads back status and balance.
-2. **Pay by link.** The agent texts a payment link for the balance. It never takes card details, which keeps us out of PCI scope.
-3. **Booking changes.** The agent writes a pending update to the graph and confirms by text.
-
-### Ideas that show off the ledger
-4. **Calls become evidence.** Each call is a `Conversation` node (transcript stripped of personal data) linked to the `Order`. A payment confirmed on a call becomes evidence for commission attribution.
-5. **Commission lookup for sales agents.** "What's my commission on order 4471, and why?" PolyAI reads out the split and cites the evidence messages.
-6. **Mismatch alerts by phone.** Outbound call to the owner: "Supplier invoice 118 is €40 above the agreed price in chat. Want me to flag it?"
-7. **Time-travel question.** "What did we know when this commission was paid?" PolyAI queries TuringDB at the commit from that date.
-
-### Supplier side
-8. **Supplier confirmation calls.** The agent confirms price or availability and writes the answer to a `PurchaseOrder` update.
-9. **Chase overdue invoices.** The agent calls about unpaid `Invoice` nodes and records the promised date.
-
-### Safety and polish
-10. **Identity check without personal data.** Booking number plus a code texted to the number on file. The agent never reads out personal details.
-11. **Handoff to a human.** For angry callers or unclear requests, transfer the call and send the human a summary from the graph.
-12. **Recording notice.** Open with "This call is recorded to keep your booking accurate."
-
-### Suggested demo
-Do #1, #2 and #5 live: customer story, payment link and commission audit trail in one call. Keep #6 as a recorded backup clip.
-
-## 4. Next steps
-
-- Write the watcher script (transcribe, strip, POST).
-- Sketch the Modal endpoint with routes for status, payment link and commission lookup, plus a call-transcript ingest route.
-- Add the call/voice transcript ingest path to the architecture in INFRASTRUCTURE.md.
+A hosted payment service can reduce direct exposure to card data but does not itself remove a merchant's PCI responsibilities; see [PCI SSC FAQ 1092](https://www.pcisecuritystandards.org/faqs/1092/). The demo has no real payment processing, card collection or payout.
