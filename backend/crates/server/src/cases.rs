@@ -205,7 +205,11 @@ pub fn case_detail(g: &Graph, c: &M) -> Value {
             let okey = affected.first().cloned().unwrap_or_default();
             let pv = pickup_view(g, &okey);
             for (i, p) in pv.claims.iter().enumerate() {
-                let approved = pv.verified && pv.value.as_ref().is_some_and(|v| *v == (p.date.clone(), p.time.clone(), p.tz.clone()));
+                // Approved when every part the claim states is the approved one: a call that gave only
+                // the time is approved by a decision that adds the date.
+                let approved = pv.verified && pv.value.as_ref().is_some_and(|v| {
+                    (p.date.is_empty() || p.date == v.0) && (p.time.is_empty() || p.time == v.1) && (p.tz.is_empty() || p.tz == v.2)
+                });
                 let date = if p.date.is_empty() { Value::Null } else { json!(p.date) };
                 let time = if p.time.is_empty() { Value::Null } else { json!(p.time) };
                 claims.push(json!({

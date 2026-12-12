@@ -972,6 +972,9 @@ pub(crate) fn pickup_location(t: &[String]) -> Option<String> {
 /// two covering 60% of them, since speech drops words ("tower of london river cruise" names
 /// "Tower of London and Thames River Cruise"). A single common word never does.
 pub(crate) fn product(t: &[String], products: &[(String, String)]) -> Option<String> {
+    // Words most titles share ("Wizard Studio Tour from London"): they never tell tours apart, and
+    // an agent's "London tour company" must not name one.
+    const GENERIC: [&str; 5] = ["from", "with", "tour", "tours", "london"];
     let tl: Vec<String> = t.iter().map(lower).collect();
     for w in &tl {
         if let Some(id) = w.strip_prefix("t-") && id.len() == 2 && id.bytes().all(|b| b.is_ascii_digit()) && products.iter().any(|(p, _)| lower(p) == *w) {
@@ -980,7 +983,7 @@ pub(crate) fn product(t: &[String], products: &[(String, String)]) -> Option<Str
     }
     let mut best: Option<(usize, String)> = None;
     for (id, title) in products {
-        let sig: Vec<String> = title.split_whitespace().map(lower).filter(|w| w.len() >= 4 && w.chars().all(|c| c.is_ascii_alphabetic())).collect();
+        let sig: Vec<String> = title.split_whitespace().map(lower).filter(|w| w.len() >= 4 && w.chars().all(|c| c.is_ascii_alphabetic()) && !GENERIC.contains(&w.as_str())).collect();
         if sig.is_empty() {
             continue;
         }

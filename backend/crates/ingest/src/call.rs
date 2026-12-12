@@ -612,6 +612,22 @@ mod tests {
     }
 
     #[test]
+    fn a_greeting_names_no_tour() {
+        // The agent's opening line is not a read-back of a tour: words most titles share ("tour",
+        // "London", "from") do not identify one, so the customer's "Yes" affirms no product.
+        let products = [("T-04".to_owned(), "Wizard Studio Tour from London".to_owned())];
+        let lines = [
+            CallLine { role: SenderRole::SalesAgent, text: "Hello Yanan, this is Martin's assistant, calling from his London tour company about the pickup time for your tour booking.", sent: None },
+            CallLine { role: SenderRole::Customer, text: "Yes.", sent: None },
+            CallLine { role: SenderRole::SalesAgent, text: "Which tour have you booked?", sent: None },
+            CallLine { role: SenderRole::Customer, text: "The Wizard Studio tour.", sent: None },
+        ];
+        let s = extract(&lines, &CallContext { products: &products, booking_timezone: None }).into_iter().flatten().collect::<Vec<_>>();
+        assert_eq!(s.len(), 1, "{s:?}");
+        assert_eq!((s[0].field, &s[0].value), ("product", &"T-04".to_owned()));
+    }
+
+    #[test]
     fn differing_answer_is_marked() {
         let s = run("12/12/2026, 18:08 - AGENT: So 9:30 at the hotel entrance. Is that right?\n12/12/2026, 18:08 - YANAN: No, ten o'clock.");
         assert_eq!(s.len(), 1);
