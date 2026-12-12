@@ -38,6 +38,7 @@ export function Layout() {
     ['/orders', 'Orders'],
     ['/events', 'Test links'],
     ['/tours', 'Tour bookings'],
+    ['/competitors', 'Competitor prices'],
   ];
   // Setup and history tools sit apart from the everyday pages.
   const tools: [string, string][] = [

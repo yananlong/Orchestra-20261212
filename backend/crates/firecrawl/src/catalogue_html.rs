@@ -105,7 +105,7 @@ pub fn parse_listing(html: &str) -> Result<Vec<Card>, PageError> {
             if let Some(rest) = t.strip_prefix("Time slots:") {
                 c.slots = parse_slot_list(rest.trim());
             } else if let Some(rest) = t.strip_prefix("Tour id") {
-                let (id, updated) = rest.split_once(" · last updated ").unwrap_or((rest, ""));
+                let (id, updated) = rest.split_once(" · last updated ").or_else(|| rest.strip_suffix(" · last updated").map(|id| (id, ""))).unwrap_or((rest, ""));
                 c.offer_ref = non_empty(id.trim().to_owned());
                 c.updated_at = non_empty(updated.trim().to_owned());
             } else if let Some(rest) = t.strip_prefix("Meeting point:") {
@@ -314,6 +314,26 @@ mod tests {
         for bad in ["", "<html><main><h1>x</h1></main></html>", "<article class=\"card\"><p>no title</p></article>"] {
             assert_eq!(parse_listing(bad).unwrap_err(), PageError("page_not_parsed"));
         }
+    }
+
+    /// The pages the catalogue's generator writes today, from the repository: the parser
+    /// must read what `catalogue-site/tools/build_pages.py` produces, not only this
+    /// module's own fixtures. Skipped when the generated site is not present.
+    #[test]
+    fn the_generated_catalogue_pages_are_read() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalogue-site");
+        let Ok(index) = std::fs::read_to_string(root.join("index.html")) else { return };
+        let cards = parse_listing(&index).expect("the generated index");
+        assert!(cards.len() >= 20, "{}", cards.len());
+        assert!(cards.iter().all(|c| c.offer_ref.is_some() && c.title.is_some() && c.price_text.is_some() && c.updated_at.is_some()));
+        assert!(cards.iter().any(|c| !c.slots.is_empty()));
+        assert!(catalogue_updated_at(&index).is_some());
+        let first = cards[0].offer_ref.clone().unwrap();
+        let detail_html = std::fs::read_to_string(root.join(format!("tours/{first}.html"))).expect("a generated tour page");
+        let d = parse_detail(&detail_html).expect("the generated detail page");
+        assert_eq!(d.offer_ref.as_deref(), Some(first.as_str()));
+        assert!(d.price_terms.is_some() && d.updated_at.is_some() && d.group_size_max.is_some() && d.similarity_group.is_some() && !d.inclusions.is_empty());
+        assert!(!d.slots.is_empty(), "every tour page lists its slots");
     }
 
     #[test]

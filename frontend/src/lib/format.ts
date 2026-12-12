@@ -240,6 +240,7 @@ const CLAIM_STATE_TEXT: Record<string, string> = {
   unconfirmed: 'Not confirmed',
   approved: 'Confirmed',
   superseded: 'Replaced by a later decision',
+  booked: 'As booked',
 };
 export function claimStateText(s: string | null | undefined): string {
   if (!s) return 'Unknown';

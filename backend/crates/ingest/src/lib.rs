@@ -1,6 +1,7 @@
 //! Ingestion: synthetic portal renderer, capture adapters, source parsers, evidence and batches.
 
 pub mod batches;
+pub mod call;
 pub mod capture;
 pub mod competitor;
 pub mod error;

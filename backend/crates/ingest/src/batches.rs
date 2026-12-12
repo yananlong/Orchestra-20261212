@@ -46,6 +46,13 @@ fn s(v: impl Into<String>) -> Scalar {
     Scalar::Str(v.into())
 }
 
+fn s_prop<'a>(n: &'a Node, k: &str) -> Option<&'a str> {
+    match n.props.get(k) {
+        Some(Scalar::Str(v)) => Some(v),
+        _ => None,
+    }
+}
+
 fn nref(label: &str, key: &str) -> NodeRef {
     NodeRef { label: label.to_owned(), key: key.to_owned() }
 }
@@ -281,6 +288,7 @@ fn add_portal(b: &mut Builder, caps: &HashMap<String, PageCapture>) -> Result<()
             props(vec![
                 ("booking_ref", sv(bk, "booking_ref").into()),
                 ("booking_status", sv(bk, "booking_status").into()),
+                ("product", sv(bk, "product").filter(|p| p != "unknown").into()),
                 ("received_cents", iv(bk, "received_cents").into()),
                 ("currency", sv(bk, "currency").into()),
                 ("evidence_id", s(ev_b.clone())),
@@ -464,6 +472,35 @@ fn add_messages(b: &mut Builder, msgs: &[ParsedMessage]) -> Result<(), IngestErr
             if b.orders.contains(&c.order_key) {
                 b.edge("HAS_CLAIM", nref("Booking", &format!("{}:booking", c.order_key)), cr);
             }
+        }
+    }
+    // Claims read from a call transcript's conversation: the same claim nodes, marked with their
+    // origin, the time on the call they were said, the timezone basis and anything not given.
+    for m in msgs {
+        let Some(id) = ev_of.get(&m.message.message_id) else { continue };
+        let msg_id = m.message.message_id.clone();
+        for c in &m.call_claims {
+            let Some(ok) = m.message.order_key.as_ref().filter(|k| c.order_key == **k && b.orders.contains(*k)) else { continue };
+            let cr = b.claim(
+                ok,
+                c.field,
+                id,
+                vec![
+                    ("value", s(c.value.clone())),
+                    ("date", c.date.map(|d| s(d.to_string())).into()),
+                    ("time", c.time.map(|t| s(t.format("%H:%M").to_string())).into()),
+                    ("timezone", c.timezone.clone().into()),
+                    ("asserted_by", s(m.message.sender_alias.clone())),
+                    ("locator", s(m.locator.clone())),
+                    ("origin", s(crate::call::ORIGIN)),
+                    ("stated_at", m.message.sent_at.map(iso).into()),
+                    ("timezone_source", if c.timezone.is_some() { s(c.timezone_source) } else { Scalar::Null }),
+                    ("missing", if c.missing.is_empty() { Scalar::Null } else { s(c.missing.join(",")) }),
+                    ("marker", c.marker.map(s).into()),
+                ],
+            );
+            b.edge("ASSERTS", nref("Message", &msg_id), cr.clone());
+            b.edge("HAS_CLAIM", nref("Booking", &format!("{}:booking", ok)), cr);
         }
     }
     // Copies share lineage with their origin: record the derivation, not a second corroboration.
@@ -1049,6 +1086,11 @@ pub struct TourismTranscript<'a> {
     pub products: Vec<(String, String)>,
     /// Speaker labels outside the roster and their role (`customer` | `agent`).
     pub speaker_roles: Vec<(String, String)>,
+    /// `(order key, timezone)` of each booking that already has a pickup claim: a call's times
+    /// are taken in the booking's own timezone.
+    pub booking_timezones: Vec<(String, String)>,
+    /// `(order key, review case key)` of each open pickup conflict case a new claim belongs to.
+    pub pickup_cases: Vec<(String, String)>,
 }
 
 /// Operator-supplied client chat/call transcript in WhatsApp TXT export form, parsed by the same
@@ -1065,21 +1107,37 @@ pub fn build_tourism_transcript_batch(input: &TourismTranscript<'_>, prior: &[Pr
     let mut b = Builder::new(ctx);
     // Message ids and locators derive from the text's digest: the same transcript is the same
     // input, a corrected one is a new one. No part of the text becomes an id or a property.
-    let export_id = format!("wa-tideline-{}", &sha256_hex(input.text.as_bytes())[..12]);
+    // Message ids name the channel and the platform of the booking the request concerns.
+    let platform = input.default_order_key.as_deref().and_then(|k| k.split_once(':')).map(|(p, _)| p).unwrap_or("chat");
+    let export_id = format!("call-{platform}-{}", &sha256_hex(input.text.as_bytes())[..12]);
     let export = sources::WhatsAppExport { export_id: export_id.as_str(), timezone: "UTC", day_first_declared: false, ids: &[] };
     let opts = sources::TranscriptOptions {
         default_order_key: input.default_order_key.clone(),
         products: input.products.clone(),
         speaker_roles: input.speaker_roles.clone(),
-        default_timezone: "Europe/London".into(),
+        default_timezone: crate::call::DEFAULT_TIMEZONE.into(),
+        // Only a reseller booking lends its own timezone; a harbor caller's time is London's.
+        booking_timezone: input.default_order_key.as_ref().filter(|k| k.starts_with(&format!("{RESELLER}:"))).and_then(|k| input.booking_timezones.iter().find(|(o, _)| o == k)).map(|(_, z)| z.clone()),
     };
     let msgs = sources::parse_tourism_transcript_txt(input.text, &export, &opts)?;
-    b.orders.extend(ctx.known.iter().filter(|n| n.label == "Order" && n.key.starts_with(&format!("{RESELLER}:"))).map(|n| n.key.clone()));
-    if b.orders.is_empty() {
-        return Err(IngestError::source("whatsapp_transcript", "no reseller booking is known"));
+    // Every booking the graph knows can receive claims: the one the request names and any a
+    // line names by key.
+    b.orders.extend(ctx.known.iter().filter(|n| n.label == "Order").map(|n| n.key.clone()));
+    if input.default_order_key.as_ref().is_some_and(|k| !b.orders.contains(k)) || b.orders.is_empty() {
+        return Err(IngestError::source("whatsapp_transcript", "no such booking is known"));
     }
     b.input("whatsapp_transcript", input.text.as_bytes());
     add_messages(&mut b, &msgs)?;
+    // A pickup claim on a booking with an open pickup conflict belongs to that case.
+    let concerned: Vec<(String, String)> = b
+        .nodes
+        .iter()
+        .filter(|n| n.label == "Claim" && n.props.get("field") == Some(&s("pickup")))
+        .filter_map(|n| Some((n.key.clone(), input.pickup_cases.iter().find(|(o, _)| Some(o.as_str()) == s_prop(n, "subject"))?.1.clone())))
+        .collect();
+    for (claim, case) in concerned {
+        b.edge("CONCERNS", nref("ReviewCase", &case), nref("Claim", &claim));
+    }
     add_tour_cases_with(&mut b, prior);
     let mut times = serde_json::Map::new();
     times.insert(
@@ -1120,3 +1178,7 @@ fn add_pickup_cases(b: &mut Builder) {
 #[cfg(test)]
 #[path = "batches_tests.rs"]
 mod tests;
+
+/// The recorded client call on booking 4471, as the call bridge exports it.
+#[cfg(test)]
+pub(crate) const CALL_4471: &str = include_str!("../fixtures/call_4471.txt");

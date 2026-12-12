@@ -138,3 +138,55 @@ Pickup claims: Claim `harbor:4471:pickup:<ev>` with field `pickup`, date/time/ti
   Palace Hotel reception, 2026-12-13 18:30 Europe/London, Europe/London times, EUR cents).
 - The competitor catalogue is a static site only (`catalogue-site/`, see its README); nothing of it is
   ingested. Our bookings stay on the operator side (`GET /api/tourism/bookings`).
+
+## Competitor catalogue capture (`src/competitor.rs`, batch kind `competitor_catalogue`)
+
+- Configuration (`Settings::competitor_config`, file an API request can never choose; example
+  `backend/config/competitor-sources.json`): `sources[] {id, site_url, mode, max_offers, max_pages,
+  displayed_price_is_final}` and `product_mappings[] {platform, product_id, similarity_group, kind:
+  exact|comparable}`. A bare `site_url` of `/catalogue/` means the catalogue served by this app's own
+  origin; anything else must be `https` (or `http` on loopback, for a local mock) and end in `/catalogue/`.
+- Modes (`catalogue_listing` default, `catalogue_full`; the pull-agent spellings `listing_refresh` and
+  `full_crawl` are accepted): `catalogue_listing` reads the index and the listing pages it links
+  (about 11 pages: price, operator, time slots, seats left, last-updated per tour); `catalogue_full` reads
+  every page under the prefix (about 219) and merges by tour id, the tour's own page taking precedence
+  (inclusions, pickup, cancellation, duration, group size, similarity group, per-slot prices).
+- Adapter (`CompetitorAdapter`): `SimulatedCompetitorCapture` (plain local GETs, labelled `simulated`,
+  the demo) or `FirecrawlCatalogueCapture` (`pecunia_firecrawl::catalogue::capture_catalogue`: in full
+  mode ONE `POST /v2/crawl` from `<origin>/catalogue/` with `includePaths: ["^/catalogue"]`,
+  `scrapeOptions: {formats: [{type: "html"}], maxAge: 0, sitemap: "skip"}`, `allowExternalLinks: false`,
+  `crawlEntireDomain: false`, then `GET /v2/crawl/{id}` until `completed`; in listing mode one
+  `POST /v2/scrape` per page with the same scrape options. No `json` format, no map: 1 credit per page).
+  Pages are parsed deterministically from the returned HTML (`pecunia_firecrawl::catalogue_html`).
+- Verification (`pecunia_firecrawl::catalogue::verify_catalogue`): a page is HELD (not published, counted
+  in `rejected`) when it does not parse or an offer on it lacks a parseable price, currency or basis, when
+  its card link is not the tour's own path, when the page was not returned fresh (cache), or when its URL
+  is not under the prefix. Offers carry the page's last-updated time as `source_updated_at` and the
+  catalogue footer stamp as `document_updated_at`. Fees and taxes: the pages say nothing, so the
+  operator-reviewed `displayed_price_is_final: true` records `fees_taxes: included`; without it every
+  offer is `not_comparable` (`fees_taxes_unknown`). A page sentence including/excluding fees would be
+  read if `build_pages.py` emitted one.
+- Published (`build_competitor_batch`): `Offer` nodes keyed `catalogue:<source>:<tour id>` with `role:
+  public_external`, `visibility: public`, `source_type: competitor_catalogue`, `source_url` (the tour's
+  own page), `page_url`, `capture_mode`, `capture_id` (crawl id, or the page's scrape id), `observed_on`
+  (every page it appeared on), `page_digest`, `acquired_lower/upper`, `acquisition_exact`, `received_at`,
+  `source_updated_at`, `document_updated_at`, `offer_ref`, `title`, `operator`, `category`,
+  `similarity_group`, `raw_price_text`, `price_amount` (decimal string), `currency`, `price_basis`,
+  `fees_taxes`, `fees_text`, `duration_hours` (Int), `duration_text`, `pickup`, `inclusions`,
+  `cancellation`, `availability`, `group_size_max`, `service_dates`, `slot_prices`, `capture_provider`,
+  `evidence_id`. `Evidence` (`source_type: competitor_catalogue`, `visibility: public_external`, `url`,
+  `locator: <site_url>#<capture id>`, `capture_mode`, `capture_id`, `pages`, acquisition and receipt
+  times, `digest`) holds the captured pages as encrypted evidence; `Platform catalogue:<source>` (`kind:
+  public_external`, `site_url`); `CanonicalProduct group:<group>`; edges `OBSERVES`, `LISTED_ON`, `MATCHES`
+  (offer to its group; our product to a mapped group with `kind`).
+- Health: source id `competitor:<source>`; the portal's health, batches and payment links are untouched.
+
+## Orders from the platform API, not from HTML (`capture/platform_api.rs`)
+
+- `CaptureProvider::PlatformApi` (core `domain.rs`, additive). `PlatformApiCapture::new(base_url, key)` / `with_clock` implements `CaptureAdapter` with the SAME capture paths (`/merchant/*`, `/reseller/*`), mapped by `capture::api_path` to `/platform-api/v1/{orders,bookings,settlements,tours,tour-bookings}`. GET with header `X-Platform-Key`, `limit=200`, follows `next_cursor` (max 50 pages, a repeated or empty cursor is `page_malformed`). 401/403 is `provider_unauthorized` (the server maps `provider_*` to 502 `source_failed`), other non-2xx `portal_unavailable`; no redirects; the response path must be the endpoint.
+- `PageCapture.html` holds the RAW JSON body (one page: byte for byte; several pages: one merged body without cursor). `records` = `data`, `reference_offers` from the first page, `source_updated_at` = `as_of`. `final_url` = `<base>/platform-api/v1/<resource>` (no query). Evidence and `input_digest` are over those bytes, so an unchanged source (the API's `as_of` is the newest row `updated_at`, not the request time) yields identical evidence ids and a refresh stays a no-op.
+- `portal::platform_rows(path)` is the JSON twin of `portal::render(path)` built from the same fixture rows (13 harbor orders/bookings/settlements, tours, tour bookings): same column names, integer cents, null for absent, per-row `updated_at`; `travellers` is an integer (text in HTML). Test `platform_rows_match_the_html_pages` pins the equivalence. `portal.rs` remains the only reader of the fixture modules.
+- Validation: `validate_portal` branches per page on the provider. API pages go through `validate_api_page(path, &PageCapture)` (also used by `capture_reseller`): body is a JSON object, `data`/`reference_offers` equal the records, `next_cursor` closed, `as_of` RFC 3339 and equal to `source_updated_at`, every row has the resource's columns and an RFC 3339 `updated_at`, any `*_cents` is integer or null (`non_integer_cents`), reseller rows are `tideline`/EUR with integer `travellers`. No HTML cross-check (`extraction_mismatch` now means records differ from the JSON body). Origin check expects the API path. All field, amount, reference, receipt, settlement and cross-page checks of the HTML path apply unchanged. New codes: `field_missing` (also used by the HTML path), `provider_unauthorized`.
+- `batches.rs`: `capture_reseller` skips the HTML parse for API captures; `nv()` reads `travellers` as text or integer.
+- Tests: `capture/platform_api_tests.rs` (mock API: records equal the HTML capture, paging merge, wrong key, outage, reseller resources, one failing case per structural rule) and `portal.rs::platform_rows_match_the_html_pages`.
+- Firecrawl and `SimulatedCapture` are unchanged and still validated against their HTML; Firecrawl is the cross-check / public-page feed, orders no longer depend on it.

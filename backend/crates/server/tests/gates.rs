@@ -130,7 +130,7 @@ async fn concurrency_gate() {
     for i in 0..6 {
         let (base, rev, cev) = (srv.base.clone(), rev.clone(), cev.clone());
         tasks.push(tokio::spawn(async move {
-            let body = json!({"kind": "pickup_resolution", "approved_value": {"date": "2026-12-15", "time": "09:30", "timezone": "Europe/Paris"}, "evidence_ids": cev, "rationale": "Reviewed both claims.", "dependency_revision": rev});
+            let body = json!({"kind": "pickup_resolution", "approved_value": {"date": "2026-12-15", "time": "09:30", "timezone": "Europe/London"}, "evidence_ids": cev, "rationale": "Reviewed both claims.", "dependency_revision": rev});
             let r = Api::new(&base).post("/api/reviews/pickup-4471/decision", &format!("c-dec-{i}"), body).await;
             (r.status, r.body["error"].as_str().map(str::to_owned))
         }));
@@ -235,7 +235,7 @@ async fn scoped_staleness_gate() {
     let pk = api.get("/api/reviews/pickup-4471").await;
     let prev = pk.body["case"]["dependency_revision"].as_str().unwrap().to_owned();
     let cev: Vec<String> = pk.body["claims"].as_array().unwrap().iter().flat_map(|c| ids(&c["evidence_ids"])).collect();
-    let dec = json!({"kind": "pickup_resolution", "approved_value": {"date": "2026-12-15", "time": "09:30", "timezone": "Europe/Paris"}, "evidence_ids": cev, "rationale": "Reviewed both claims.", "dependency_revision": prev});
+    let dec = json!({"kind": "pickup_resolution", "approved_value": {"date": "2026-12-15", "time": "09:30", "timezone": "Europe/London"}, "evidence_ids": cev, "rationale": "Reviewed both claims.", "dependency_revision": prev});
     assert_eq!(api.post("/api/reviews/pickup-4471/decision", "s-pk", dec).await.status, 200);
     assert_eq!(api.voice_link("s-link", "4471", CODE).await.status, 201);
     let url = link_url(api).await.unwrap();

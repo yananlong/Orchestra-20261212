@@ -1,0 +1,11 @@
+12/12/2026, 18:23 - AGENT: Hello Yanan, this is Martin's assistant, calling from his London tour company about the pickup time for your tour booking.
+12/12/2026, 18:24 - YANAN: Yeah, uh, what time is it? Is it nine or nine thirty? I can't really, I can't quite remember. Hello?
+12/12/2026, 18:24 - AGENT: Martin's records show two different pickup times for your tour: 9:00 am or 9:30 am London time. His team will check with the supplier and call you back. Is that okay?
+12/12/2026, 18:24 - YANAN: Hello? Sorry, what was it again?
+12/12/2026, 18:24 - AGENT: Hi, I'm here. Martin's records show two different pickup times for your tour, 9:00 am and 9:30 am London time. Which one were you told?
+12/12/2026, 18:24 - YANAN: Yeah, go ahead.
+12/12/2026, 18:24 - AGENT: Martin's records show two different pickup times for your tour, 9:00 am and 9:30 am London time. Which one were you told?
+12/12/2026, 18:24 - YANAN: I think it should be, uh, nine thirty.
+12/12/2026, 18:24 - AGENT: So you were told 9:30 am London time, is that right?
+12/12/2026, 18:24 - YANAN: I think Europe, ah, well, ah, yeah, anyways, I think either Europe or London, but yeah, for nine thirty.
+12/12/2026, 18:24 - AGENT: Thanks for confirming. Have a great day!

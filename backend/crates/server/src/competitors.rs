@@ -17,10 +17,10 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use pecunia_core::domain::{HealthState, HealthRevision, PublishedBatch, Timestamp};
 use pecunia_core::finance::{ComparisonPolicy, Eligibility, MappingKind, Observation, OfferPrice, OfferVerdict, comparison_eligible, compare_offer};
-use pecunia_firecrawl::catalogue::cents_of;
+use pecunia_firecrawl::catalogue::{CaptureMode, cents_of};
 use pecunia_ingest::competitor::{
-    CompetitorAdapter, CompetitorConfig, FirecrawlDocumentCapture, SimulatedCompetitorCapture, build_competitor_batch,
-    health_source_id, verify_document,
+    CompetitorAdapter, CompetitorConfig, FirecrawlCatalogueCapture, SimulatedCompetitorCapture, build_competitor_batch,
+    health_source_id, verify_capture,
 };
 use pecunia_ingest::IngestError;
 use serde_json::{Value, json};
@@ -46,40 +46,68 @@ fn parse_iso(v: Option<&str>) -> Option<Timestamp> {
     v.and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.with_timezone(&Utc))
 }
 
-/// The configured sources and mappings; a missing or invalid configuration is a 422, never a URL
-/// chosen by the request.
+/// The configured sources and mappings, resolved against this server's origin (a bare
+/// `/catalogue/` site URL names the simulated catalogue served by the app itself); a missing or
+/// invalid configuration is a 422, never a URL chosen by the request.
 fn config(st: &AppState) -> ApiResult<CompetitorConfig> {
     let path = st.settings.competitor_config.as_ref().ok_or_else(|| ApiError::new(axum::http::StatusCode::SERVICE_UNAVAILABLE, "competitor_not_configured"))?;
-    CompetitorConfig::load(path).map_err(|e| match e {
-        IngestError::Capture(c) if c.code == "portal_unavailable" || c.code.starts_with("provider_") => ApiError::source_failed(),
-        _ => ApiError::invalid_capture(),
-    })
+    CompetitorConfig::load(path)
+        .and_then(|c| c.with_origin(&st.settings.origin))
+        .map_err(|e| match e {
+            IngestError::Capture(c) if c.code == "portal_unavailable" || c.code.starts_with("provider_") => ApiError::source_failed(),
+            _ => ApiError::invalid_capture(),
+        })
 }
 
-/// The capture seam for competitor documents: the simulated local GET, or ingest's Firecrawl client.
+/// Every node reference of a graph: what a batch may treat as already published.
+fn graph_nodes(g: &Graph) -> std::collections::BTreeSet<pecunia_core::domain::NodeRef> {
+    let mut out = std::collections::BTreeSet::new();
+    for label in crate::graph::LABELS {
+        for m in g.all(label) {
+            let key = crate::graph::key(m);
+            if !key.is_empty() {
+                out.insert(pecunia_core::domain::NodeRef { label: (*label).to_owned(), key: key.to_owned() });
+            }
+        }
+    }
+    out
+}
+
+/// The capture mode of a pull: the request's `catalogue_full` / `catalogue_listing` when given,
+/// otherwise each source's configured mode.
+fn mode_of(requested: Option<&str>, configured: &CaptureMode) -> ApiResult<CaptureMode> {
+    match requested {
+        None => Ok(configured.clone()),
+        Some(m) => CaptureMode::parse(m).ok_or_else(ApiError::bad_request),
+    }
+}
+
+/// The capture seam for catalogue pages: free local GETs (the simulated demo), or ingest's
+/// Firecrawl client (one crawl, or one scrape per listing page, with `maxAge: 0`).
 fn adapter(st: &AppState, live: bool) -> ApiResult<Box<dyn CompetitorAdapter>> {
     match (st.settings.capture_mode, live) {
         (crate::CaptureMode::Firecrawl, true) => {
             let key = st.settings.firecrawl_key.as_deref().ok_or_else(ApiError::unavailable)?;
             let api = std::env::var("FIRECRAWL_API_URL").unwrap_or_else(|_| "https://api.firecrawl.dev".into());
             let client = pecunia_firecrawl::FirecrawlClient::new(key).and_then(|c| c.with_api_base(&api)).map_err(|_| ApiError::source_failed())?;
-            Ok(Box::new(FirecrawlDocumentCapture::new(client.with_clock(st.clock.clone()))))
+            Ok(Box::new(FirecrawlCatalogueCapture::new(client.with_clock(st.clock.clone()))))
         }
         // Free local GET: the simulated mode, or any non-live (agent) run.
         _ => Ok(Box::new(SimulatedCompetitorCapture::with_clock(st.clock.clone()))),
     }
 }
 
-/// `{"batch":"competitor_catalogue"}`: capture every configured catalogue source and publish its
-/// verified offers. A source that fails is recorded as failed and reported; if no source yields a
-/// usable document, nothing is published and the failure is the response.
-pub async fn ingest(st: &AppState, idem: &str) -> Reply {
-    ingest_with(st, idem, st.settings.capture_mode == crate::CaptureMode::Firecrawl).await
+/// `{"batch":"competitor_catalogue"}` (optionally `"mode":"catalogue_full"|"catalogue_listing"`):
+/// capture every configured catalogue source and publish its verified offers. A source that
+/// fails is recorded as failed and reported; if no source yields a usable page set, nothing is
+/// published and the failure is the response.
+pub async fn ingest(st: &AppState, idem: &str, mode: Option<&str>) -> Reply {
+    ingest_with(st, idem, st.settings.capture_mode == crate::CaptureMode::Firecrawl, mode).await
 }
 
 /// `ingest`, with the live (Firecrawl) path chosen explicitly: `live` is honoured only in Firecrawl
 /// capture mode, otherwise the free simulated GET is used (pull agents never go live unasked).
-pub async fn ingest_with(st: &AppState, idem: &str, live: bool) -> Reply {
+pub async fn ingest_with(st: &AppState, idem: &str, live: bool, mode: Option<&str>) -> Reply {
     let config = config(st)?;
     let adapter = adapter(st, live)?;
     let now = st.clock.now();
@@ -91,22 +119,31 @@ pub async fn ingest_with(st: &AppState, idem: &str, live: bool) -> Reply {
         let attempt = format!("att-{}", uuid::Uuid::new_v4().simple());
         // REFRESHING is durable before the fetch starts, so a crash cannot read as success.
         st.ledger.health().begin(&health_id, &attempt, now).map_err(|_| ApiError::unavailable())?;
-        let captured = match adapter.capture(source).await {
+        let mode = match mode_of(mode, &source.mode) {
+            Ok(m) => m,
+            Err(e) => return Err(e),
+        };
+        let source = &source.clone().with_mode(mode.clone());
+        let captured = match adapter.capture(source, mode).await {
             Err(err) => Err((err.code, false)),
-            Ok(document) => match verify_document(source, &document) {
+            Ok(document) => match verify_capture(source, &document) {
                 Ok(captured) => Ok(captured),
                 Err(err) => Err((err.code, true)),
             },
         };
         match captured {
             Ok(captured) => {
-                outcomes.push(json!({ "source_id": source.id, "state": "captured", "offers": captured.offers.len(), "rejected": captured.rejected.len(), "error": null }));
+                let (capture_id, pages) = (&captured.captured.capture_id, captured.captured.pages.len());
+                outcomes.push(json!({
+                    "source_id": source.id, "state": "captured", "mode": captured.captured.mode.as_str(), "capture_id": if capture_id.is_empty() { Value::Null } else { json!(capture_id) },
+                    "pages": pages, "offers": captured.offers.len(), "rejected": captured.rejected.len(), "error": null,
+                }));
                 captures.push((attempt, captured));
             }
             Err((code, _invalid)) => {
                 st.ledger.health().fail(&health_id, &attempt, st.clock.now(), &code).ok();
                 let api = if code == "portal_unavailable" || code.starts_with("provider_") { ApiError::source_failed() } else { ApiError::invalid_capture() };
-                outcomes.push(json!({ "source_id": source.id, "state": "failed", "offers": 0, "rejected": 0, "error": code }));
+                outcomes.push(json!({ "source_id": source.id, "state": "failed", "mode": mode.as_str(), "capture_id": null, "pages": 0, "offers": 0, "rejected": 0, "error": code }));
                 failures.push((source.id.clone(), api));
             }
         }
@@ -116,14 +153,17 @@ pub async fn ingest_with(st: &AppState, idem: &str, live: bool) -> Reply {
         return Err(api);
     }
     let batch_id = format!("batch-{:02}", st.ledger.published().len() + 1);
+    let prev = st.graph(None).await?.map(|x| x.0);
     let mut ctx = pecunia_ingest::batches::BatchContext::new(now, batch_id, &st.settings.token_secret);
     ctx.evidence = Some(&st.evidence);
+    // Offers already published are not counted as imported again by an unchanged re-pull.
+    ctx.known = prev.as_deref().map(graph_nodes).unwrap_or_default();
     let staged = build_competitor_batch(&captures.iter().map(|(_, c)| c).cloned().collect::<Vec<_>>(), &config.product_mappings, idem, &ctx)
         .map_err(|_| ApiError::invalid_capture())?;
     let pb: PublishedBatch = st.ledger.publish(staged).await?;
     let done = st.clock.now();
     for (attempt, captured) in &captures {
-        let lower = captured.offers.iter().map(|o| o.acquisition.lower).min_by_key(|t| t.timestamp()).unwrap_or(captured.document.acquisition.lower);
+        let lower = captured.offers.iter().map(|o| o.acquisition.lower).min_by_key(|t| t.timestamp()).unwrap_or(now);
         st.ledger.health().succeed(&health_source_id(&captured.source.id), attempt, &pb, lower, done).map_err(|_| ApiError::unavailable())?;
     }
     Ok((
@@ -271,7 +311,22 @@ fn reference_observation(ev: Option<&M>, health: (Option<Timestamp>, Vec<String>
     }
 }
 
-fn offer_view(m: &M, all_in_cents: i64, basis: &str, detail: &str) -> Value {
+/// The crawl or scrape ID of the capture each offer came from: its `OBSERVES` evidence. Capture
+/// IDs and evidence identities live on the evidence, never on the offer, so an unchanged re-pull
+/// changes nothing on the offer itself.
+fn capture_ids(g: &Graph) -> std::collections::HashMap<String, (String, String)> {
+    g.edges("OBSERVES")
+        .into_iter()
+        .filter(|e| s(e, "src").is_some_and(|k| k.starts_with("evidence:")) && s(e, "dst").is_some_and(|k| k.starts_with("catalogue:")))
+        .filter_map(|e| {
+            let ev = g.get("Evidence", s(e, "src")?)?;
+            Some((s(e, "dst")?.to_owned(), (s(e, "src")?.to_owned(), s(ev, "capture_id").unwrap_or("").to_owned())))
+        })
+        .collect()
+}
+
+fn offer_view(m: &M, all_in_cents: i64, basis: &str, detail: &str, provenance: Option<&(String, String)>) -> Value {
+    let (evidence, capture_id) = provenance.map(|(e, c)| (Some(e.as_str()), Some(c.as_str()))).unwrap_or((None, None));
     json!({
         "source_id": s(m, "source_id"), "public": true, "role": s(m, "role"),
         "operator": s(m, "operator"), "title": s(m, "title"), "source_url": s(m, "source_url"), "offer_ref": s(m, "offer_ref"),
@@ -281,7 +336,8 @@ fn offer_view(m: &M, all_in_cents: i64, basis: &str, detail: &str) -> Value {
         "pickup": s(m, "pickup"), "cancellation": s(m, "cancellation"), "availability": s(m, "availability"), "similarity_group": s(m, "similarity_group"),
         "acquired_at": null, "acquired_lower": s(m, "acquired_lower"), "acquired_upper": s(m, "acquired_upper"), "received_at": s(m, "received_at"),
         "source_updated_at": s(m, "source_updated_at"), "document_updated_at": s(m, "document_updated_at"),
-        "capture_provider": s(m, "capture_provider"), "evidence_ids": [s(m, "evidence_id")],
+        "capture_provider": s(m, "capture_provider"), "capture_mode": s(m, "capture_mode"), "page_url": s(m, "page_url"), "capture_id": capture_id,
+        "observed_on": m.get("observed_on"), "evidence_ids": evidence.map(|e| json!([e])),
     })
 }
 
@@ -316,6 +372,7 @@ fn rank(row: &Value) -> (u8, i64) {
 /// never re-judged with today's clock).
 pub fn comparisons(st: &AppState, g: &Graph, now: Timestamp) -> (Vec<Value>, Vec<Value>) {
     let policy = policy();
+    let ids = capture_ids(g);
     let offers = offer_rows(g);
     let by_title: std::collections::HashMap<String, Vec<&OfferRow<'_>>> =
         offers.iter().fold(std::collections::HashMap::new(), |mut acc, o| {
@@ -417,7 +474,7 @@ pub fn comparisons(st: &AppState, g: &Graph, now: Timestamp) -> (Vec<Value>, Vec
                 Value::Null,
                 Value::Null,
                 json!({ "kind": if exact { "exact" } else { "comparable" }, "basis": pool.first().map(|p| p.2.clone()), "candidates": pool.len(), "refused": refused }),
-                pool.first().map(|p| offer_view(p.0.m, 0, "", "")).unwrap_or(Value::Null),
+                pool.first().map(|p| offer_view(p.0.m, 0, "", "", ids.get(crate::graph::key(p.0.m)))).unwrap_or(Value::Null),
             ),
             Some((c, elig, verdict, actionable, reasons)) => {
                 let ours = our_cents.unwrap_or(0);
@@ -431,7 +488,7 @@ pub fn comparisons(st: &AppState, g: &Graph, now: Timestamp) -> (Vec<Value>, Vec
                         "kind": c.kind, "basis": c.found_by, "mapping_source": if c.kind == "exact" { "title" } else { "reviewed_mapping" },
                         "candidates": pool.len(), "refused": refused,
                     }),
-                    offer_view(c.row.m, c.all_in_cents, &c.basis, &c.detail),
+                    offer_view(c.row.m, c.all_in_cents, &c.basis, &c.detail, ids.get(crate::graph::key(c.row.m))),
                 )
             }
         };

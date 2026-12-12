@@ -6,6 +6,7 @@ use pecunia_core::domain::{BatchKind, CaptureProvider, FrozenClock, Scalar, Stag
 use serde_json::json;
 
 use super::*;
+use crate::batches::CALL_4471;
 use crate::capture::{ReplayCapture, SimulatedCapture};
 use crate::testutil::portal_server;
 
@@ -95,7 +96,7 @@ async fn baseline_end_to_end_over_http() {
     for (c, time) in [(portal, "09:00"), (wa4, "09:30")] {
         assert_eq!(c.props["date"], Scalar::Str("2026-12-15".into()));
         assert_eq!(c.props["time"], Scalar::Str(time.into()));
-        assert_eq!(c.props["timezone"], Scalar::Str("Europe/Paris".into()));
+        assert_eq!(c.props["timezone"], Scalar::Str("Europe/London".into()));
         let ev = match &c.props["evidence_id"] {
             Scalar::Str(e) => e.clone(),
             _ => panic!(),
@@ -334,6 +335,7 @@ fn transcript(text: &str, default_key: Option<&str>, speakers: &[(&str, &str)]) 
         products: PRODUCTS.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
         speaker_roles: speakers.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
         default_timezone: "Europe/London".into(),
+        booking_timezone: None,
     };
     crate::sources::parse_tourism_transcript_txt(text, &wa_export(), &opts).unwrap()
 }
@@ -496,7 +498,7 @@ fn tourism_transcript_batch_publishes_claims_against_known_bookings() {
         PriorClaim { key: "tideline:BK-7002:party_size:ev-old".into(), subject: "tideline:BK-7002".into(), field: "party_size".into(), asserted_by: "C5".into(), values: vec![serde_json::json!("3")] },
     ];
     // No line names BK-7001: the request supplies it as the default for such lines.
-    let input = TourismTranscript { text, default_order_key: Some("tideline:BK-7001".into()), products, speaker_roles: vec![("Yanan".into(), "customer".into())] };
+    let input = TourismTranscript { text, default_order_key: Some("tideline:BK-7001".into()), products, speaker_roles: vec![("Yanan".into(), "customer".into())], booking_timezones: vec![], pickup_cases: vec![] };
     let b = build_tourism_transcript_batch(&input, &prior, "k-tr", &cx).unwrap();
     assert_eq!(b.kind, BatchKind::TourismTranscript);
     assert!(b.captured_at.is_none());
@@ -519,17 +521,34 @@ fn tourism_transcript_batch_publishes_claims_against_known_bookings() {
         assert!(!v.contains("Yanan") && !v.contains("Christmas lights evening"), "{v}");
     }
     assert!(b.nodes.iter().any(|n| n.label == "Customer" && n.props["alias"] == Scalar::Str("spk-1".into())));
-    // Harbor orders are never touched: a transcript naming one attaches nothing.
-    let harbor = TourismTranscript { text: "12/12/2026, 10:00 - C1: harbor:4471 confirmed, 2 people\n", default_order_key: None, products: vec![], speaker_roles: vec![] };
-    let h = build_tourism_transcript_batch(&harbor, &[], "k-h", &cx).unwrap();
-    assert!(h.nodes.iter().all(|n| n.label != "Claim") && !h.edges.iter().any(|e| e.rel == "ABOUT"), "a harbor key is unmatched: nothing attaches");
-    let as_default = TourismTranscript { text: "12/12/2026, 10:00 - C1: 2 people\n", default_order_key: Some("harbor:4471".into()), products: vec![], speaker_roles: vec![] };
-    let hb = build_tourism_transcript_batch(&as_default, &[], "k-h2", &cx).unwrap();
-    assert!(hb.nodes.iter().all(|n| n.label != "Claim"));
+    // A harbor booking named by its key in a line, or by the request, receives the caller's claims.
+    let extras = TourismTranscript { text: "12/12/2026, 10:00 - C1: harbor:4471 confirmed, 2 people\n", default_order_key: None, products: vec![], speaker_roles: vec![], booking_timezones: vec![], pickup_cases: vec![] };
+    let h = build_tourism_transcript_batch(&extras, &[], "k-h", &cx).unwrap();
+    let party = h.nodes.iter().find(|n| n.label == "Claim" && n.props["field"] == Scalar::Str("party_size".into())).expect("the line's harbor key attaches");
+    assert_eq!((party.props["subject"].clone(), party.props["value"].clone()), (Scalar::Str("harbor:4471".into()), Scalar::Str("2".into())));
+    // The client call on 4471: a time without a date, a place, and the open pickup case concerned.
+    let call = TourismTranscript {
+        text: CALL_4471, default_order_key: Some("harbor:4471".into()), products: vec![], speaker_roles: vec![], booking_timezones: vec![("harbor:4471".into(), "Europe/London".into())], pickup_cases: vec![("harbor:4471".into(), "case:pickup-4471".into())],
+    };
+    let hb = build_tourism_transcript_batch(&call, &[], "k-h2", &cx).unwrap();
+    let mine: Vec<_> = hb.nodes.iter().filter(|n| n.label == "Claim" && n.props["origin"] == Scalar::Str("client_call".into())).collect();
+    let mine: Vec<_> = hb.nodes.iter().filter(|n| n.label == "Claim" && n.props["origin"] == Scalar::Str("client_call".into())).collect();
+    let prop = |f: &str, k: &str| mine.iter().find(|n| n.props.get("field") == Some(&Scalar::Str(f.into()))).unwrap().props.get(k).cloned().unwrap_or(Scalar::Null);
+    assert_eq!((prop("pickup", "time"), prop("pickup", "date"), prop("pickup", "missing"), prop("pickup", "timezone"), prop("pickup", "timezone_source")), (Scalar::Str("19:00".into()), Scalar::Null, Scalar::Str("date".into()), Scalar::Str("Europe/London".into()), Scalar::Str("default".into())));
+    assert_eq!(prop("pickup_location", "value"), Scalar::Str("Scotland Yard".into()));
+    assert_eq!(mine.iter().filter(|n| n.props.get("field") == Some(&Scalar::Str("pickup".into()))).count(), 1, "said by the caller, then affirmed after the read-back: one claim");
+    assert_eq!(hb.nodes.iter().find(|n| n.label == "Message").unwrap().key, format!("call-harbor-{}-1", &sha256_hex(CALL_4471.as_bytes())[..12]));
+    assert!(hb.edges.iter().any(|e| e.rel == "CONCERNS" && e.src.key == "case:pickup-4471" && e.dst.key == mine.iter().find(|n| n.props["field"] == Scalar::Str("pickup".into())).unwrap().key));
+    // No transcript text or speaker name beyond the claim values.
+    for v in strs(&hb) {
+        assert!(!v.contains("Martin") && !v.contains("YANAN") && !v.contains("assistant"), "{v}");
+    }
+    let unknown = TourismTranscript { text: CALL_4471, default_order_key: Some("harbor:9999".into()), products: vec![], speaker_roles: vec![], booking_timezones: vec![], pickup_cases: vec![] };
+    assert!(matches!(build_tourism_transcript_batch(&unknown, &[], "k-h3", &cx), Err(IngestError::Source { .. })));
     // Unparseable and oversized text are rejected without echoing it.
-    let junk = TourismTranscript { text: "not a chat export", default_order_key: None, products: vec![], speaker_roles: vec![] };
+    let junk = TourismTranscript { text: "not a chat export", default_order_key: None, products: vec![], speaker_roles: vec![], booking_timezones: vec![], pickup_cases: vec![] };
     assert!(matches!(build_tourism_transcript_batch(&junk, &[], "k", &cx), Err(IngestError::Source { .. })));
-    let big = TourismTranscript { text: &"x".repeat(256 * 1024 + 1), default_order_key: None, products: vec![], speaker_roles: vec![] };
+    let big = TourismTranscript { text: &"x".repeat(256 * 1024 + 1), default_order_key: None, products: vec![], speaker_roles: vec![], booking_timezones: vec![], pickup_cases: vec![] };
     assert!(build_tourism_transcript_batch(&big, &[], "k", &cx).is_err());
 }
 

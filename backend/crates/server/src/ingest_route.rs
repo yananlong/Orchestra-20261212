@@ -34,6 +34,9 @@ struct Req {
     /// `tourism_transcript` only: speaker labels outside the roster and their role.
     #[serde(default)]
     speakers: BTreeMap<String, String>,
+    /// `competitor_catalogue` only: `catalogue_full` or `catalogue_listing` (default: the configured mode).
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 /// A tourism booking reference as the graph keys it (`<platform>:<ref>`), or a 400.
@@ -47,6 +50,25 @@ fn default_order_key(platform: Option<&str>, booking_ref: Option<&str>) -> Resul
         return Err(ApiError::bad_request());
     }
     Ok(Some(format!("{platform}:{r}")))
+}
+
+/// The booking context a client call needs: the timezone of each booking's own pickup claim
+/// (a caller's times are taken in it) and the pickup conflict case each booking has.
+fn booking_context(g: Option<&Graph>) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let Some(g) = g else { return (vec![], vec![]) };
+    let timezones = g
+        .all("Claim")
+        .into_iter()
+        .filter(|c| crate::graph::s(c, "field") == Some("pickup") && crate::graph::s(c, "asserted_by") == Some("portal"))
+        .filter_map(|c| Some((crate::graph::s(c, "subject")?.to_owned(), crate::graph::s(c, "timezone")?.to_owned())))
+        .collect();
+    let cases = g
+        .all("ReviewCase")
+        .into_iter()
+        .filter(|c| crate::graph::s(c, "kind") == Some("pickup_conflict"))
+        .filter_map(|c| Some((crate::graph::list(c, "affected_keys").first()?.clone(), crate::graph::key(c).to_owned())))
+        .collect();
+    (timezones, cases)
 }
 
 /// Tour claims already in the graph (reseller page values and earlier confirmations), so a
@@ -108,6 +130,9 @@ pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
     if extras && !transcript {
         return Err(ApiError::bad_request());
     }
+    if req.mode.is_some() && req.batch != "competitor_catalogue" {
+        return Err(ApiError::bad_request());
+    }
     let kind = match req.batch.as_str() {
         "baseline" => BatchKind::Baseline,
         "late_invoice" => BatchKind::LateInvoice,
@@ -125,7 +150,8 @@ pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
     let ok = match kind {
         BatchKind::Baseline => !has(BatchKind::Baseline),
         BatchKind::SupplierClarification => has(BatchKind::GroupedInvoice),
-        BatchKind::TourismTranscript => has(BatchKind::ResellerTourism),
+        // A transcript may concern a harbor booking, so the baseline is enough.
+        BatchKind::TourismTranscript => has(BatchKind::Baseline),
         _ => has(BatchKind::Baseline),
     };
     if !ok {
@@ -136,7 +162,7 @@ pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
     }
     // Public competitor catalogues: their own capture, batch and source health (never the portal's).
     if kind == BatchKind::CompetitorCatalogue {
-        return crate::competitors::ingest(st, idem).await;
+        return crate::competitors::ingest(st, idem, req.mode.as_deref()).await;
     }
     let portal = matches!(kind, BatchKind::Baseline | BatchKind::Refresh);
     let reseller = kind == BatchKind::ResellerTourism;
@@ -278,7 +304,8 @@ async fn transcript_ingest(st: &AppState, req: &Req, prev: Option<&Graph>, idem:
     let mut ctx = BatchContext::new(now, format!("batch-{:02}", st.ledger.published().len() + 1), &st.settings.token_secret);
     ctx.evidence = Some(&st.evidence);
     ctx.known = known(prev);
-    let input = TourismTranscript { text, default_order_key, products: tour_products(prev), speaker_roles: speakers };
+    let (booking_timezones, pickup_cases) = booking_context(prev);
+    let input = TourismTranscript { text, default_order_key, products: tour_products(prev), speaker_roles: speakers, booking_timezones, pickup_cases };
     let staged = match build_tourism_transcript_batch(&input, &prior_claims(prev), idem, &ctx) {
         Ok(s) => s,
         Err(IngestError::Source { .. }) => return Err(ApiError::invalid_capture()),

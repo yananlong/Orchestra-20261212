@@ -1,0 +1,15 @@
+12/12/2026, 18:08 - AGENT: Hello Yanan, this is Martin's assistant, calling from his London tour company to confirm the pickup arrangements for your tour booking.
+12/12/2026, 18:08 - YANAN: Yes.
+12/12/2026, 18:08 - AGENT: Great. What time would you like to be picked up?
+12/12/2026, 18:08 - YANAN: Yeah, go ahead.
+12/12/2026, 18:08 - AGENT: What time would you like to be picked up?
+12/12/2026, 18:08 - YANAN: Seven P M.
+12/12/2026, 18:08 - AGENT: So that's 7 PM, is that right?
+12/12/2026, 18:08 - YANAN: Yeah.
+12/12/2026, 18:08 - AGENT: Okay, and where would you like to be picked up?
+12/12/2026, 18:08 - YANAN: Scotland Yard.
+12/12/2026, 18:08 - AGENT: That's Scotland Yard, right?
+12/12/2026, 18:08 - YANAN: Yes.
+12/12/2026, 18:08 - AGENT: Perfect, so that's a 7 PM pickup at Scotland Yard. Thanks for your time, and have a great day!
+12/12/2026, 18:08 - YANAN: Bye, thank you.
+12/12/2026, 18:08 - AGENT: You're welcome!

@@ -13,6 +13,10 @@ fn review_cases(g: &Graph, okey: &str) -> Vec<String> {
     g.all("ReviewCase").into_iter().filter(|c| list(c, "affected_keys").iter().any(|k| k == okey)).map(case_id).collect()
 }
 
+fn null_if_empty(v: &str) -> Value {
+    if v.is_empty() { Value::Null } else { json!(v) }
+}
+
 fn received(g: &Graph, f: &OrderFacts) -> Option<i64> {
     g.get("Booking", &format!("{}:booking", f.order_key)).and_then(|b| i(b, "received_cents"))
 }
@@ -92,15 +96,30 @@ pub fn detail(g: &Graph, okey: &str, as_of: NaiveDate) -> Option<Value> {
     }
     ev.sort();
     ev.dedup();
-    let claims: Vec<Value> = pv
+    let mut claims: Vec<Value> = pv
         .claims
         .iter()
-        .map(|p| {
+        .enumerate()
+        .map(|(i, p)| {
             let approved = pv.verified && pv.value.as_ref().is_some_and(|x| *x == (p.date.clone(), p.time.clone(), p.tz.clone()));
-            json!({"claim_id": p.id, "field": "pickup", "value": format!("{} {} {}", p.date, p.time, p.tz), "date": p.date, "time": p.time, "timezone": p.tz,
-                "source_label": p.label, "evidence_ids": [p.ev], "state": if approved { "approved" } else if p.superseded { "superseded" } else { "unconfirmed" }})
+            json!({"claim_id": p.id, "field": "pickup", "value": pickup_text(&p.date, &p.time, &p.tz), "date": null_if_empty(&p.date), "time": null_if_empty(&p.time), "timezone": null_if_empty(&p.tz),
+                "source_label": p.label, "evidence_ids": [p.ev], "state": if approved { "approved" } else if p.superseded { "superseded" } else { "unconfirmed" },
+                "stated_at": p.stated_at, "note": claim_note(p), "marker": p.marker, "timezone_source": p.timezone_source, "agrees_with": agreeing_labels(&pv.claims, i)})
         })
         .collect();
+    // The tour the portal books, beside whatever the client said about it.
+    if let Some(p) = booking_product(g, okey) {
+        let ev = g.get("Booking", &format!("{okey}:booking")).and_then(|b| s(b, "evidence_id"));
+        claims.push(json!({"claim_id": format!("portal-product-{}", order_ref(okey)), "field": "product", "value": p, "source_label": "Merchant portal", "evidence_ids": ev.iter().collect::<Vec<&&str>>(), "state": "booked"}));
+    }
+    // Other values the client stated on a call (tour, party size, pickup place): claims too.
+    let call_claims: Vec<Value> = g
+        .all("Claim")
+        .into_iter()
+        .filter(|c| s(c, "subject") == Some(okey) && s(c, "origin") == Some(pecunia_ingest::call::ORIGIN) && s(c, "field") != Some("pickup"))
+        .map(|c| json!({"claim_id": key(c), "field": s(c, "field"), "value": s(c, "value"), "source_label": "Client call", "evidence_ids": [s(c, "evidence_id")], "state": "unconfirmed", "stated_at": s(c, "stated_at"), "note": s(c, "marker").map(|m| format!("This value {m}.")), "marker": s(c, "marker")}))
+        .collect();
+    claims.extend(call_claims);
     let o = v.as_object_mut()?;
     let case_states: Vec<Value> = g.all("ReviewCase").into_iter().filter(|c| list(c, "affected_keys").iter().any(|k| k == okey)).map(|c| json!({"id": case_id(c), "state": case_state(g, c)})).collect();
     o.insert("actual_fee_cents".into(), json!(f.actual_fee_cents));
@@ -121,5 +140,8 @@ pub fn detail(g: &Graph, okey: &str, as_of: NaiveDate) -> Option<Value> {
     o.insert("evidence".into(), json!(ev.iter().filter_map(|e| evidence_json(g, e)).collect::<Vec<_>>()));
     o.insert("claims".into(), json!(claims));
     o.insert("line_allocations".into(), json!(la));
+    if let Some(p) = booking_product(g, okey) {
+        o.insert("product".into(), json!({"title": p, "source": "portal"}));
+    }
     Some(v)
 }

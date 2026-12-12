@@ -196,6 +196,8 @@ pub struct ParsedMessage {
     pub pickup_claim: Option<PickupClaim>,
     /// Additional field confirmations asserted in the message (tourism reseller chat).
     pub confirmations: Vec<Confirmation>,
+    /// Claims read from a call transcript's conversation (see `crate::call`); empty elsewhere.
+    pub call_claims: Vec<crate::call::CallStatement>,
     /// Evidence tier of the link to an order (never changes behaviour beyond attaching or not).
     pub link_tier: LinkTier,
 }
@@ -213,7 +215,7 @@ fn normalize(text: &str) -> String {
 }
 
 /// The one explicit order key of a message. Several distinct keys are ambiguous: none is attached.
-fn explicit_order_key(text: &str) -> Option<String> {
+pub(crate) fn explicit_order_key(text: &str) -> Option<String> {
     let mut keys = harbor_keys(text).into_iter();
     let first = keys.next()?;
     keys.next().is_none().then_some(first)
@@ -365,6 +367,7 @@ pub fn parse_whatsapp_txt(text: &str, export: &WhatsAppExport) -> Result<Vec<Par
             receipt_ref: (kind == MessageKind::ReceiptConfirmation).then(|| receipt_ref_of(&format!("Receipt confirmed:{}", &body.trim_start()[18..]))).flatten(),
             pickup_claim: (role == SenderRole::Supplier).then(|| parse_pickup_claim(body.trim())).flatten(),
             confirmations: vec![],
+            call_claims: vec![],
             link_tier: link_tier(&body),
             raw: (*line).to_owned(),
         });
@@ -478,7 +481,7 @@ fn parse_confirmation(text: &str) -> Option<Confirmation> {
 }
 
 /// Body of a WhatsApp export line (after the `DD/MM/YYYY, HH:mm - Sender: ` header).
-fn wa_body(line: &str) -> &str {
+pub(crate) fn wa_body(line: &str) -> &str {
     line.split_once(" - ").and_then(|(_, rest)| rest.split_once(": ")).map(|(_, b)| b).unwrap_or(line)
 }
 
@@ -498,6 +501,8 @@ pub struct TranscriptOptions {
     pub speaker_roles: Vec<(String, String)>,
     /// Timezone of a pickup time that states none (call transcripts rarely name one).
     pub default_timezone: String,
+    /// Timezone of the booking's existing pickup claim: a call's times are taken in it.
+    pub booking_timezone: Option<String>,
 }
 
 /// Parse the tourism reseller's client WhatsApp export with the standard TXT parser, then read the
@@ -612,6 +617,7 @@ pub fn parse_tourism_transcript_txt(text: &str, export: &WhatsAppExport, opts: &
             receipt_ref: None,
             pickup_claim: None,
             confirmations: vec![],
+            call_claims: vec![],
             link_tier: LinkTier::Unmatched,
             raw: raw.join("\n"),
         });
@@ -619,7 +625,40 @@ pub fn parse_tourism_transcript_txt(text: &str, export: &WhatsAppExport, opts: &
     for m in &mut out {
         tourism_fields(m, opts);
     }
+    read_call(&mut out, opts);
     Ok(out)
+}
+
+/// Read the conversation of a call transcript (`crate::call`): what the agent asked and read
+/// back, and what the customer affirmed or answered. A statement is kept only for a field the
+/// anchored and single-line readings did not already fill on the same line.
+fn read_call(out: &mut [ParsedMessage], opts: &TranscriptOptions) {
+    let cx = crate::call::CallContext { products: &opts.products, booking_timezone: opts.booking_timezone.as_deref() };
+    let lines: Vec<crate::call::CallLine<'_>> = out
+        .iter()
+        .map(|m| {
+            let body = wa_body(&m.raw);
+            crate::call::CallLine { role: m.message.sender_role, text: body.strip_prefix('[').and_then(|r| r.split_once("] ")).map_or(body, |(_, rest)| rest), sent: m.message.sent_at.map(|t| t.date_naive()) }
+        })
+        .collect();
+    let all = crate::call::extract(&lines, &cx);
+    for (m, stmts) in out.iter_mut().zip(all) {
+        let key = match &m.message.order_key {
+            Some(k) if m.link_tier == LinkTier::ExactOrderLevel && m.message.sender_role == SenderRole::Customer => k.clone(),
+            _ => continue,
+        };
+        m.call_claims = stmts
+            .into_iter()
+            .filter(|s| match s.field {
+                "pickup" => m.pickup_claim.is_none(),
+                f => !m.confirmations.iter().any(|c| c.field == f),
+            })
+            .map(|mut s| {
+                s.order_key = key.clone();
+                s
+            })
+            .collect();
+    }
 }
 
 /// Fill the link tier, order key, pickup claim and field confirmations of a tourism message from
@@ -637,7 +676,14 @@ fn tourism_fields(m: &mut ParsedMessage, opts: &TranscriptOptions) {
         Some((_, rest)) if rest.starts_with(|c: char| c.is_ascii_alphabetic()) => rest,
         _ => body,
     };
-    let (tier, key) = reseller_link(body);
+    let (tier, key) = match reseller_link(body) {
+        (LinkTier::Unmatched, None) => match explicit_order_key(body) {
+            // A harbor booking named by its key attaches like a reseller one.
+            Some(k) => (LinkTier::ExactOrderLevel, Some(k)),
+            None => (LinkTier::Unmatched, None),
+        },
+        x => x,
+    };
     let (tier, key) = match (key, &opts.default_order_key) {
         (Some(k), _) => (tier, Some(k)),
         (None, Some(d)) if tier == LinkTier::Unmatched => (LinkTier::ExactOrderLevel, Some(d.clone())),
@@ -677,8 +723,8 @@ const NUMBER_WORDS: [(&str, u32); 21] = [
     ("zero", 0), ("one", 1), ("two", 2), ("three", 3), ("four", 4), ("five", 5), ("six", 6), ("seven", 7), ("eight", 8), ("nine", 9), ("ten", 10), ("eleven", 11), ("twelve", 12),
     ("thirteen", 13), ("fourteen", 14), ("fifteen", 15), ("sixteen", 16), ("seventeen", 17), ("eighteen", 18), ("nineteen", 19), ("twenty", 20),
 ];
-const DAY_NAMES: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-const MONTHS: [(&str, u32); 12] = [
+pub(crate) const DAY_NAMES: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+pub(crate) const MONTHS: [(&str, u32); 12] = [
     ("january", 1), ("february", 2), ("march", 3), ("april", 4), ("may", 5), ("june", 6), ("july", 7), ("august", 8), ("september", 9), ("october", 10), ("november", 11), ("december", 12),
 ];
 /// An explicit IANA zone is accepted only under these region prefixes (no tz database here).
@@ -689,19 +735,19 @@ const TZ_WORDS: [(&str, &str); 8] = [
 ];
 
 /// Words of a text with surrounding punctuation removed, lower-cased for matching.
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     text.split_whitespace().map(|w| w.trim_matches(|c: char| ",.;:!?\u{22}\"'()[]".contains(c)).to_owned()).collect()
 }
 
-fn lower(w: impl AsRef<str>) -> String {
+pub(crate) fn lower(w: impl AsRef<str>) -> String {
     w.as_ref().to_ascii_lowercase()
 }
 
-fn num_word(w: &str) -> Option<u32> {
+pub(crate) fn num_word(w: &str) -> Option<u32> {
     NUMBER_WORDS.iter().find(|(k, _)| *k == w).map(|(_, v)| *v)
 }
 
-fn number_at(t: &[String], i: usize) -> Option<u32> {
+pub(crate) fn number_at(t: &[String], i: usize) -> Option<u32> {
     let w = lower(&t[i]);
     if let Ok(v) = w.parse::<u32>() && w.len() <= 2 {
         return Some(v);
@@ -741,7 +787,7 @@ fn party_size(t: &[String]) -> Option<u32> {
 /// A clock time in the words: `09:30`, `9.30`, `6pm`, `six pm`, `half six`, `quarter past six`,
 /// `six thirty`, `six in the evening`, `noon`. Returns the time and the index just past the words
 /// it used. A bare number is a time only when a minute word, o'clock or am/pm follows it.
-fn clock(t: &[String]) -> Option<(NaiveTime, usize)> {
+pub(crate) fn clock(t: &[String]) -> Option<(NaiveTime, usize)> {
     let hms = |h: u32, m: u32| NaiveTime::from_hms_opt(h % 24, m, 0);
     let of12 = |h: u32, pm: bool| if pm { h % 12 + 12 } else { h % 12 };
     let is_ampm = |w: &str| matches!(w, "am" | "pm" | "a.m." | "p.m.");
@@ -815,7 +861,7 @@ fn clock(t: &[String]) -> Option<(NaiveTime, usize)> {
 
 /// The day of a pickup in the words: a day name (next occurrence on or after the sending date),
 /// today/tomorrow, `2026-12-16`, `16 Dec` / `Dec 16` (optional ordinal and year).
-fn when(t: &[String], base: NaiveDate) -> Option<NaiveDate> {
+pub(crate) fn when(t: &[String], base: NaiveDate) -> Option<NaiveDate> {
     let month = |w: &str| MONTHS.iter().find(|(k, _)| *k == w || (k.len() > 3 && &k[..3] == w)).map(|(_, v)| *v);
     let ordinal = |w: &str| w.trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse::<u32>().ok().filter(|d| (1..=31).contains(d));
     let at = |i: usize| (i < t.len()).then(|| lower(&t[i]));
@@ -851,7 +897,7 @@ fn when(t: &[String], base: NaiveDate) -> Option<NaiveDate> {
 }
 
 /// Whether a clock time begins exactly at word `i` (see `clock`).
-fn starts_clock(t: &[String], i: usize) -> bool {
+pub(crate) fn starts_clock(t: &[String], i: usize) -> bool {
     let w = lower(&t[i]);
     let next = (i + 1 < t.len()).then(|| lower(&t[i + 1]));
     let w2 = (i + 2 < t.len()).then(|| lower(&t[i + 2]));
@@ -866,7 +912,7 @@ fn starts_clock(t: &[String], i: usize) -> bool {
 
 /// The place after "pick ... up at/from", "pickup at/from", "pick-up at": up to eight words,
 /// stopping at a day, a clock time, a preposition or the end of the clause.
-fn pickup_location(t: &[String]) -> Option<String> {
+pub(crate) fn pickup_location(t: &[String]) -> Option<String> {
     let mut start = None;
     for i in 0..t.len() {
         let w = lower(&t[i]);
@@ -920,7 +966,7 @@ fn pickup_location(t: &[String]) -> Option<String> {
 /// (either word may be a prefix of the other, four letters or more): all of them, or at least
 /// two covering 60% of them, since speech drops words ("tower of london river cruise" names
 /// "Tower of London and Thames River Cruise"). A single common word never does.
-fn product(t: &[String], products: &[(String, String)]) -> Option<String> {
+pub(crate) fn product(t: &[String], products: &[(String, String)]) -> Option<String> {
     let tl: Vec<String> = t.iter().map(lower).collect();
     for w in &tl {
         if let Some(id) = w.strip_prefix("t-") && id.len() == 2 && id.bytes().all(|b| b.is_ascii_digit()) && products.iter().any(|(p, _)| lower(p) == *w) {
@@ -1020,6 +1066,7 @@ fn chat_messages(
             receipt_ref: (kind == MessageKind::ReceiptConfirmation).then(|| receipt_ref_of(&format!("Receipt confirmed:{}", &m.text.trim_start()[18..]))).flatten(),
             pickup_claim: (role == SenderRole::Customer).then(|| parse_reseller_pickup(m.text.trim())).flatten(),
             confirmations: if role == SenderRole::Customer { confirm(&m.text) } else { vec![] },
+            call_claims: vec![],
             link_tier,
             raw: m.text,
         });
@@ -1276,7 +1323,7 @@ mod tests {
         assert_eq!(m[3].message.kind, MessageKind::Quote);
         assert_eq!(m[2].message.kind, MessageKind::Other);
         let p = m[2].pickup_claim.as_ref().unwrap();
-        assert_eq!((p.order_key.as_str(), p.date.to_string(), p.time.to_string(), p.timezone.as_str()), ("harbor:4471", "2026-12-15".into(), "09:30:00".into(), "Europe/Paris"));
+        assert_eq!((p.order_key.as_str(), p.date.to_string(), p.time.to_string(), p.timezone.as_str()), ("harbor:4471", "2026-12-15".into(), "09:30:00".into(), "Europe/London"));
         assert_eq!(m[0].message.sent_at.unwrap().to_rfc3339(), "2026-12-12T09:00:00+00:00");
         assert_eq!(m[2].locator, "wa-export-2026-12:line 3");
         assert!(m[0].source_key.starts_with("wa-export-2026-12:") && m[0].source_key.ends_with(":0"));
@@ -1300,7 +1347,7 @@ mod tests {
         assert!(parse("12/12/2026, 25:00 - S1: x").is_err());
         assert!(parse("").is_err());
         let mut ex = WhatsAppExport::bundled();
-        ex.timezone = "Europe/Paris";
+        ex.timezone = "Europe/London";
         assert!(parse_whatsapp_txt(WHATSAPP_TXT, &ex).is_err());
     }
 

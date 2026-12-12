@@ -741,7 +741,7 @@ mod tests {
 
     fn bookings_rows() -> Vec<Cells> {
         [
-            ("4471", "R1", 90_000, Some("2026-12-12T10:07:00Z"), Some(("2026-12-15", "09:00", "Europe/Paris"))),
+            ("4471", "R1", 90_000, Some("2026-12-12T10:07:00Z"), Some(("2026-12-15", "09:00", "Europe/London"))),
             ("4472", "R2", 50_000, Some("2026-12-10T12:00:00Z"), None),
             ("4473", "R3", 30_000, Some("2026-12-11T09:30:00Z"), None),
             ("4474", "none", 0, None, None),
@@ -808,7 +808,7 @@ mod tests {
             ("pickup", "Central pickup included".to_owned()),
             ("inclusions", "Mandatory fees and taxes included".to_owned()),
             ("fees_taxes", "included".to_owned()),
-            ("cancellation", "Full refund until 2026-12-13 12:00 Europe/Paris".to_owned()),
+            ("cancellation", "Full refund until 2026-12-13 12:00 Europe/London".to_owned()),
             ("availability", "available".to_owned()),
             ("price_cents", money(120_000)),
             ("price_basis", "per_group".to_owned()),

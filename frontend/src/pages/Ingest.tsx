@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
-import type { BatchKind, IngestResponse } from '../api/types';
+import type { BatchKind, CaptureMode, IngestResponse } from '../api/types';
 import { ErrorNote, Section } from '../components/ui';
 import { useAction, useSnapshotParam } from '../lib/hooks';
 import { friendlyTime } from '../lib/format';
@@ -13,6 +13,9 @@ const BATCHES: { kind: BatchKind; label: string; help: string }[] = [
   { kind: 'grouped_invoice', label: 'Add the shared supplier invoice', help: 'Adds one supplier bill that covers several bookings. Use it after the reusable rule has been approved.' },
   { kind: 'supplier_clarification', label: 'Add the supplier’s reply', help: 'Adds the supplier’s answer about that shared bill as evidence for you to review.' },
   { kind: 'refresh', label: 'Re-read the booking portal', help: 'Reads every portal page again to pick up anything that changed.' },
+];const COMPETITOR_MODES: { mode: CaptureMode; label: string; help: string }[] = [
+  { mode: 'catalogue_listing', label: 'Read competitor prices (listing pages)', help: 'Reads the competitor catalogue\u2019s listing pages: every tour\u2019s price, operator, times and last-updated time. Use this for repeated reads.' },
+  { mode: 'catalogue_full', label: 'Read the whole competitor catalogue', help: 'Reads every page of the competitor catalogue, including each tour\u2019s full terms. This reads about 219 pages.' },
 ];
 
 export function IngestPage() {
@@ -20,14 +23,16 @@ export function IngestPage() {
   const action = useAction();
   const [last, setLast] = useState<{ kind: BatchKind; res: IngestResponse; previous: string | null } | null>(null);
   const [asking, setAsking] = useState<BatchKind | null>(null);
+  const [competitorMode, setCompetitorMode] = useState<CaptureMode | null>(null);
   const readOnly = !!snapshot;
   const chosen = BATCHES.find((b) => b.kind === asking) ?? null;
 
   async function go(kind: BatchKind) {
     setLast(null);
     setAsking(null);
+    setCompetitorMode(null);
     const prev = knownVersions().at(-1)?.id ?? null;
-    const res = await action.run(() => api.ingest(kind));
+    const res = await action.run(() => (kind === 'competitor_catalogue' && competitorMode ? api.ingest(kind, competitorMode) : api.ingest(kind)));
     if (res) {
       rememberVersion({ id: res.snapshot, label: batchLabel(kind), at: res.submitted_at });
       setLast({ kind, res, previous: prev && prev !== res.snapshot ? prev : null });
@@ -51,6 +56,16 @@ export function IngestPage() {
             </li>
           ))}
         </ul>
+        <h2>Competitor catalogue</h2>
+        <p className="muted">Reads public offer pages from other operators. It does not touch the booking portal or our prices.</p>
+        <ul className="plain batches">
+          {COMPETITOR_MODES.map((c) => (
+            <li key={c.mode}>
+              <button type="button" disabled={readOnly || action.busy} onClick={() => { setAsking('competitor_catalogue'); setCompetitorMode(c.mode); }}>{c.label}</button>
+              <span className="muted"> {c.help}</span>
+            </li>
+          ))}
+        </ul>
         {chosen && !readOnly ? (
           <div className="confirm" role="group" aria-label="Confirm the update">
             <p><strong>{chosen.label}?</strong> This adds a new saved version of the data and may add cases to the review queue. Earlier versions stay available for comparison.</p>
@@ -66,6 +81,10 @@ export function IngestPage() {
             <div className="note note-ok">
               <p><strong>Update published:</strong> {batchLabel(last.kind)}.</p>
               <p>Brought in {importedText(last.res.imported)}. {newCasesText(last.res.new_review_cases)}</p>
+              {last.res.sources?.some((s) => s.state === 'failed') ? (
+                <p className="note note-pending">{last.res.sources.filter((s) => s.state === 'failed').map((s) => `${s.source_id}: ${s.error ?? 'could not be read'}`).join('. ')}.</p>
+              ) : null}
+              {last.kind === 'competitor_catalogue' ? <p><Link to="/competitors">Open competitor prices</Link></p> : null}
               <p>
                 Saved {friendlyTime(last.res.submitted_at)}
                 {last.res.captured_at ? `; portal read ${friendlyTime(last.res.captured_at)}` : '; the portal was not read in this update'}.

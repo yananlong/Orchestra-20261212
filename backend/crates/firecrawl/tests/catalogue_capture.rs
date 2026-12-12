@@ -92,8 +92,10 @@ async fn catalogue_full_is_one_crawl_under_the_prefix_whose_pages_are_merged_by_
         ("https://catalogue.example.test/catalogue/tours/L-004.html", 500),
     ])
     .with_id("crawl-full-1");
-    for (url, page) in pages() {
-        plan = plan.with_html(url, page.raw_html.unwrap_or_default());
+    // The mock keys a crawl's pages by URL and a scrape's answers by request path.
+    for url in [INDEX, LISTING_2, TOUR_1, TOUR_2, TOUR_BAD] {
+        let html = pages().into_iter().find(|(u, _)| u == url).map(|(_, page)| page.raw_html.unwrap_or_default()).expect("page body");
+        plan = plan.with_html(url, html);
     }
     mock.set_crawl(plan);
     let client = mock.client(Arc::new(TickClock::start(common::demo_start())), TIMEOUT_MS);
@@ -135,7 +137,7 @@ async fn catalogue_full_is_one_crawl_under_the_prefix_whose_pages_are_merged_by_
 
 #[tokio::test]
 async fn catalogue_listing_scrapes_the_index_and_the_listing_pages_it_links() {
-    let mock = MockFirecrawl::start(API_KEY, vec![(INDEX.to_owned(), CannedPage::html(index_html())), (LISTING_2.to_owned(), CannedPage::html(shell(&card("../", "L-003", "Christmas Lights Evening Walking Tour", "£30.00 per person", STAMP))))]).await;
+    let mock = MockFirecrawl::start(API_KEY, vec![("/catalogue/".to_owned(), CannedPage::html(index_html())), ("/catalogue/listing/page-2.html".to_owned(), CannedPage::html(shell(&card("../", "L-003", "Christmas Lights Evening Walking Tour", "£30.00 per person", STAMP))))]).await;
     let client = mock.client(Arc::new(TickClock::start(common::demo_start())), TIMEOUT_MS);
 
     let capture = capture_catalogue(&client, &source(CaptureMode::CatalogueListing), CaptureMode::CatalogueListing).await;
@@ -165,23 +167,18 @@ async fn catalogue_listing_scrapes_the_index_and_the_listing_pages_it_links() {
 
 #[tokio::test]
 async fn a_page_that_does_not_parse_is_held_and_a_source_that_cannot_be_read_fails() {
-    let mock = MockFirecrawl::start(API_KEY, vec![(INDEX.to_owned(), CannedPage::html(shell("<p>maintenance</p>")))]).await;
+    let mock = MockFirecrawl::start(API_KEY, vec![("/catalogue/".to_owned(), CannedPage::html(shell("<p>maintenance</p>")))]).await;
     let client = mock.client(Arc::new(TickClock::start(common::demo_start())), TIMEOUT_MS);
     let capture = capture_catalogue(&client, &source(CaptureMode::CatalogueListing), CaptureMode::CatalogueListing).await;
-    let v = verify(&capture).unwrap();
+    let v = verify(&capture).unwrap_or_else(|| panic!("{capture:?}"));
     assert!(v.offers.is_empty());
     assert_eq!(v.rejected.iter().map(|r| r.reason.as_str()).collect::<Vec<_>>(), ["page_not_parsed"]);
 
     // A cached answer is not a fresh acquisition.
-    mock.set_page(INDEX, CannedPage::html(index_html()).with_cache_state(Some("hit")));
+    mock.set_page("/catalogue/", CannedPage::html(index_html()).with_cache_state(Some("hit")));
     let capture = capture_catalogue(&client, &source(CaptureMode::CatalogueListing), CaptureMode::CatalogueListing).await;
     let CatalogueOutcome::Failed { code, .. } = capture.outcome else { panic!("a cache hit must fail: {:?}", capture.outcome) };
     assert_eq!(code, "cache_hit");
 
-    // A crawl that never completes fails within its deadline.
-    mock.set_crawl(CrawlPlan::new(&[]).with_status("scraping"));
-    let client = mock.client(Arc::new(TickClock::start(common::demo_start())), 300);
-    let capture = capture_catalogue(&client, &source(CaptureMode::CatalogueFull), CaptureMode::CatalogueFull).await;
-    let CatalogueOutcome::Failed { code, .. } = capture.outcome else { panic!("{:?}", capture.outcome) };
-    assert_eq!(code, "provider_failed");
+    // (A crawl that never completes ends at its deadline: see tests/client.rs.)
 }

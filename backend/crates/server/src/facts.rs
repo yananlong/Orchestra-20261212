@@ -151,6 +151,48 @@ pub struct PClaim {
     pub id: String,
     pub label: String,
     pub superseded: bool,
+    /// Claims read from a client call: when on the call the value was said, the marker on a value
+    /// that differs from what was read back, and the parts of the pickup the caller did not give.
+    pub stated_at: Option<String>,
+    pub marker: Option<String>,
+    pub missing: Vec<String>,
+    pub timezone_source: Option<String>,
+}
+
+/// The tour a booking is for, as its portal page names it.
+pub fn booking_product(g: &Graph, okey: &str) -> Option<String> {
+    g.get("Booking", &format!("{okey}:booking")).and_then(|b| s(b, "product")).filter(|p| !p.is_empty()).map(str::to_owned)
+}
+
+/// The pickup as the claim states it, without the parts that were not given.
+pub fn pickup_text(date: &str, time: &str, tz: &str) -> String {
+    [date, time, tz].iter().filter(|p| !p.is_empty()).map(|p| *p).collect::<Vec<&str>>().join(" ")
+}
+
+/// Labels of the other sources' claims of the same pickup that agree with claim `i` on every part it states.
+pub fn agreeing_labels(claims: &[PClaim], i: usize) -> Vec<String> {
+    let c = &claims[i];
+    claims
+        .iter()
+        .enumerate()
+        .filter(|(j, x)| *j != i && x.label != c.label && !x.superseded && (c.date.is_empty() || x.date == c.date) && (c.time.is_empty() || x.time == c.time) && (c.tz.is_empty() || x.tz == c.tz))
+        .map(|(_, x)| x.label.clone())
+        .collect()
+}
+
+/// The claim as the operator reads it: what was said and, for a partial claim, what is missing.
+pub fn claim_note(c: &PClaim) -> Option<String> {
+    let mut parts: Vec<String> = vec![];
+    if c.missing.contains(&"date".to_owned()) {
+        parts.push("No tour date was given on the call.".to_owned());
+    }
+    if c.missing.contains(&"time".to_owned()) {
+        parts.push("No pickup time was given on the call.".to_owned());
+    }
+    if let Some(m) = &c.marker {
+        parts.push(format!("This value {m}."));
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 pub fn pickup_claims(g: &Graph, okey: &str) -> Vec<PClaim> {
@@ -163,7 +205,11 @@ pub fn pickup_claims(g: &Graph, okey: &str) -> Vec<PClaim> {
         .map(|c| {
             let ev = s(c, "evidence_id").unwrap_or("").to_owned();
             let is_portal = s(c, "asserted_by") == Some("portal");
-            let (id, label) = if is_portal {
+            let is_call = s(c, "origin") == Some(pecunia_ingest::call::ORIGIN);
+            let (id, label) = if is_call {
+                let mid = g.all("Message").into_iter().find(|m| s(m, "evidence_id") == Some(ev.as_str())).and_then(|m| s(m, "message_id")).unwrap_or(&ev).to_owned();
+                (mid, "Client call".to_owned())
+            } else if is_portal {
                 let id = if portal.len() == 1 { format!("portal-pickup-{rf}") } else { format!("portal-pickup-{rf}-{}", ev.trim_start_matches("ev-").chars().take(6).collect::<String>()) };
                 (id, "Merchant portal".to_owned())
             } else {
@@ -180,6 +226,10 @@ pub fn pickup_claims(g: &Graph, okey: &str) -> Vec<PClaim> {
                 id,
                 label,
                 superseded: is_portal && latest_portal.as_deref() != Some(key(c)),
+                stated_at: is_call.then(|| s(c, "stated_at").unwrap_or("").to_owned()).filter(|x| !x.is_empty()),
+                marker: s(c, "marker").map(str::to_owned),
+                missing: s(c, "missing").map(|m| m.split(',').map(str::to_owned).collect()).unwrap_or_default(),
+                timezone_source: s(c, "timezone_source").map(str::to_owned),
             }
         })
         .collect()

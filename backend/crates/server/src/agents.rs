@@ -38,7 +38,7 @@ pub const COMPETITOR: &str = "competitor_catalogue";
 pub const DEFAULT_INTERVAL_S: u64 = 300;
 /// Run log capacity (newest first).
 pub const RUN_LOG_CAP: usize = 200;
-/// Estimated Firecrawl credits per competitor mode if it were run live (map + 219 pages; 11 listing pages).
+/// Estimated Firecrawl credits per competitor mode if it were run live (one crawl of every page: 1 per page, no map; listing: the index and 10 listing pages).
 pub const FULL_CRAWL_CREDITS: u64 = 219;
 pub const LISTING_REFRESH_CREDITS: u64 = 11;
 /// The one idempotency key of the bundled chat export: re-importing it replays the same batch.
@@ -208,7 +208,7 @@ async fn dispatch(st: &AppState, id: &str, opts: &RunOpts, key: &str) -> Out {
             if opts.live && !live_available(st) {
                 return Out::Skipped("live_not_enabled");
             }
-            crate::competitors::ingest_with(st, key, opts.live).await
+            crate::competitors::ingest_with(st, key, opts.live, opts.mode.as_deref()).await
         }
         _ => return Out::Failed("unknown_agent".into()),
     };

@@ -65,6 +65,16 @@ impl CaptureMode {
             CaptureMode::CatalogueListing => "catalogue_listing",
         }
     }
+
+    /// The mode named by an ingest request, or `None` for any other spelling. The pull-agent
+    /// names (`full_crawl`, `listing_refresh`) are accepted as spellings of the same two modes.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "catalogue_full" | "full_crawl" => Some(CaptureMode::CatalogueFull),
+            "catalogue_listing" | "listing_refresh" => Some(CaptureMode::CatalogueListing),
+            _ => None,
+        }
+    }
 }
 
 /// A server-side configured competitor catalogue site.
@@ -177,6 +187,11 @@ impl CatalogueSource {
     }
 
     /// The path every page of this source lives under, with its trailing slash.
+    /// The same source read in `mode` (an ingest request's choice of capture mode).
+    pub fn with_mode(&self, mode: CaptureMode) -> Self {
+        Self { mode, ..self.clone() }
+    }
+
     pub fn prefix(&self) -> String {
         Url::parse(&self.site_url).map(|u| format!("{}/", u.path().trim_end_matches('/'))).unwrap_or_else(|_| CATALOGUE_PREFIX.to_owned())
     }
@@ -366,7 +381,7 @@ fn parse_amount(s: &str) -> Option<String> {
     let rest = SYMBOLS.iter().find_map(|(symbol, _)| s.strip_prefix(*symbol))?;
     let amount = crate::html::parse_decimal(rest.trim())?;
     let frac = amount.split_once('.').map_or(0, |(_, f)| f.len());
-    (frac <= 2 && !amount.starts_with('-') && amount != "0").then_some(amount)
+    (frac <= 2 && !amount.starts_with('-') && cents_of(&amount) != Some(0)).then_some(amount)
 }
 
 /// A displayed price: `£31.92 per person`, `EUR 12.00 per group`. Returns the
@@ -385,7 +400,7 @@ fn parse_price(s: &str) -> Option<(String, String, String)> {
     let (number, basis) = rest.split_once(' ').unwrap_or((rest, ""));
     let amount = crate::html::parse_decimal(number)?;
     let frac = amount.split_once('.').map_or(0, |(_, f)| f.len());
-    if frac > 2 || amount.starts_with('-') || amount == "0" {
+    if frac > 2 || amount.starts_with('-') || cents_of(&amount) == Some(0) {
         return None;
     }
     let basis = PRICE_BASES.iter().find(|(shown, _)| *shown == basis).map(|(_, b)| *b)?;
@@ -666,10 +681,11 @@ pub fn verify_catalogue(source: &CatalogueSource, mode: CaptureMode, pages: &[Ca
             cancellation: detail.as_ref().and_then(|d| d.cancellation.clone()),
             availability: detail.as_ref().and_then(|d| d.availability.clone()),
             group_size_max: detail.as_ref().and_then(|d| d.group_size_max).filter(|n| *n > 0),
+            // A detail page that lists no slots falls back to the card's.
             slots: match (&detail, &card) {
-                (Some(d), _) => detail_slots(d, &amount),
-                (None, Some(c)) => card_slots(c),
-                (None, None) => Vec::new(),
+                (Some(d), _) if !d.slots.is_empty() => detail_slots(d, &amount),
+                (_, Some(c)) if !c.slots.is_empty() => card_slots(c),
+                _ => Vec::new(),
             },
             capture_mode: mode.as_str().to_owned(),
             page_url,
@@ -703,7 +719,7 @@ pub fn full_crawl_request(source: &CatalogueSource) -> Result<CrawlRequest, Capt
 fn regex_escape(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
-        if c.is_ascii_alphanumeric() {
+        if !".^$*+?()[]{}|\\".contains(c) {
             out.push(c);
         } else {
             out.push('\\');
@@ -893,7 +909,7 @@ mod tests {
         assert_eq!(full.url, full.page_url);
         assert_eq!(full.observed_on.len(), 3, "seen on the index, a listing page and its own page");
         assert_eq!(full.inclusions, ["Guide"]);
-        assert_eq!(full.slots, Vec::<Slot>::new(), "the detail page lists no slots");
+        assert_eq!(full.slots.len(), 1, "the detail page lists no slots, so the card's slot is kept");
         assert_eq!((full.acquisition.lower, full.received_at), (at(11, 0), at(11, 0)));
         assert_eq!(full.source_updated_at, STAMP);
         assert_eq!(full.document_updated_at.as_deref(), Some(STAMP));
@@ -902,10 +918,10 @@ mod tests {
         assert_eq!(full.fees_taxes, FeesTaxes::Included, "the source configuration states the displayed price is final");
         assert!(full.fees_text.as_deref().unwrap().starts_with("source configuration"));
         let listed = &v.offers.iter().find(|o| o.offer_ref == "L-002").unwrap();
-        assert_eq!((listed.amount.as_str(), listed.currency.as_str(), listed.price_basis.as_str()), ("60", "EUR", "per_group"));
+                assert_eq!((listed.amount.as_str(), listed.currency.as_str(), listed.price_basis.as_str()), ("60.00", "EUR", "per_group"));
         assert_eq!(listed.operator.as_deref(), Some("Lantern Walks London"));
         assert_eq!(listed.similarity_group, None);
-        assert_eq!(listed.slots.len(), 0);
+        assert_eq!(listed.slots.len(), 1);
         assert_eq!(listed.page_url, "https://catalogue.example.test/catalogue/");
         assert_eq!(listed.source_updated_at, "2026-12-12T09:00:00Z");
     }
@@ -1042,10 +1058,10 @@ mod tests {
         assert_eq!(req.formats, [Format::Html]);
         assert_eq!(req.max_age_ms, Some(0));
         assert_eq!(req.limit, 300);
-        assert_eq!(regex_escape("/a.b"), "/a\\.b");
+        assert_eq!(regex_escape("/a.b(c)"), "/a\\.b\\(c\\)");
         // Prices and durations as the pages write them.
         assert_eq!(parse_price("£31.92 per person"), Some(("31.92".into(), "GBP".into(), "per_person".into())));
-        assert_eq!(parse_price("€60.00 per group"), Some(("60".into(), "EUR".into(), "per_group".into())));
+        assert_eq!(parse_price("€60.00 per group"), Some(("60.00".into(), "EUR".into(), "per_group".into())));
         assert_eq!(parse_price("CHF 12 per person"), Some(("12".into(), "CHF".into(), "per_person".into())));
         assert_eq!(parse_price("£31.92"), None, "a price without its basis is not comparable");
         assert_eq!(parse_amount("£28.73"), Some("28.73".into()));

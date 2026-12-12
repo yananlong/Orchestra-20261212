@@ -103,7 +103,19 @@ pub fn case_summary(g: &Graph, c: &M) -> Value {
     let (okey, amount, title, next, source, tier, detail): (Option<String>, Option<i64>, String, &str, &str, &str, Option<String>) = match kind {
         "pickup_conflict" => {
             let o = affected.first().cloned().unwrap_or_default();
-            (Some(o.clone()), None, format!("Pickup conflict, booking {}", order_ref(&o)), "Review both claims and approve a pickup value", "Merchant portal and supplier chat", "EXACT_ORDER_LEVEL", Some("Two unreviewed pickup claims disagree".into()))
+            let on_call = g.all("Claim").into_iter().any(|x| s(x, "subject") == Some(o.as_str()) && s(x, "origin") == Some(pecunia_ingest::call::ORIGIN) && s(x, "field") == Some("pickup"));
+            (
+                Some(o.clone()),
+                None,
+                match booking_product(g, &o) {
+                    Some(p) => format!("Pickup conflict, booking {}: {p}", order_ref(&o)),
+                    None => format!("Pickup conflict, booking {}", order_ref(&o)),
+                },
+                if on_call { "Compare the claims, including what the client said on the call, and approve a pickup value" } else { "Review both claims and approve a pickup value" },
+                if on_call { "Merchant portal, supplier chat and client call" } else { "Merchant portal and supplier chat" },
+                "EXACT_ORDER_LEVEL",
+                Some(if on_call { "Two unreviewed pickup claims disagree; the client call adds a third" } else { "Two unreviewed pickup claims disagree" }.into()),
+            )
         }
         "invoice_mismatch" => {
             let o = affected.get(2).cloned().unwrap_or_default();
@@ -158,14 +170,28 @@ pub fn case_detail(g: &Graph, c: &M) -> Value {
         "pickup_conflict" => {
             let okey = affected.first().cloned().unwrap_or_default();
             let pv = pickup_view(g, &okey);
-            for p in &pv.claims {
+            for (i, p) in pv.claims.iter().enumerate() {
                 let approved = pv.verified && pv.value.as_ref().is_some_and(|v| *v == (p.date.clone(), p.time.clone(), p.tz.clone()));
+                let date = if p.date.is_empty() { Value::Null } else { json!(p.date) };
+                let time = if p.time.is_empty() { Value::Null } else { json!(p.time) };
                 claims.push(json!({
-                    "claim_id": p.id, "field": "pickup", "value": format!("{} {} {}", p.date, p.time, p.tz), "date": p.date, "time": p.time, "timezone": p.tz,
+                    "claim_id": p.id, "field": "pickup", "value": pickup_text(&p.date, &p.time, &p.tz), "date": date, "time": time, "timezone": p.tz,
                     "source_label": p.label, "evidence_ids": [p.ev], "freshness": null,
                     "state": if approved { "approved" } else if p.superseded { "superseded" } else { "unconfirmed" },
+                    "stated_at": p.stated_at, "note": claim_note(p), "marker": p.marker, "timezone_source": p.timezone_source, "agrees_with": agreeing_labels(&pv.claims, i),
                 }));
                 ev_ids.push(p.ev.clone());
+            }
+            // The tour the portal books, beside whatever the client said about it.
+            if let Some(p) = booking_product(g, &okey) {
+                let ev = g.get("Booking", &format!("{okey}:booking")).and_then(|b| s(b, "evidence_id"));
+                claims.push(json!({"claim_id": format!("portal-product-{}", order_ref(&okey)), "field": "product", "value": p, "source_label": "Merchant portal", "evidence_ids": ev.iter().collect::<Vec<&&str>>(), "freshness": null, "state": "booked"}));
+            }
+            // Other values the client stated on the call (tour, party size, pickup place).
+            for cl in g.all("Claim").into_iter().filter(|x| s(x, "subject") == Some(okey.as_str()) && s(x, "origin") == Some(pecunia_ingest::call::ORIGIN) && s(x, "field") != Some("pickup")) {
+                claims.push(json!({"claim_id": key(cl), "field": s(cl, "field"), "value": s(cl, "value"), "source_label": "Client call", "evidence_ids": [s(cl, "evidence_id")], "freshness": null, "state": "unconfirmed",
+                    "stated_at": s(cl, "stated_at"), "note": s(cl, "marker").map(|m| format!("This value {m}.")), "marker": s(cl, "marker")}));
+                ev_ids.push(s(cl, "evidence_id").unwrap_or("").to_owned());
             }
         }
         "invoice_mismatch" => {

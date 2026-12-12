@@ -1,7 +1,7 @@
 import type {
   BatchKind, DecisionBody, DraftApproveBody, DraftSaveBody, Draft, DecisionRecord,
   AgentList, AgentRunList, IngestResponse, MemoryApproval, MemoryApproveBody, MemoryProposal, MemoryProposalBody,
-  OrderList, OrderRead, ReviewDetail, ReviewList, SourcesOverview, TestPayView, TourBookingList,
+  OrderList, OrderRead, ReviewDetail, ReviewList, SourcesOverview, TestPayView, TourBookingList, CaptureMode, CompetitorList,
 } from './types';
 
 export const MOCK: boolean = import.meta.env.VITE_MOCK === '1';
@@ -153,7 +153,7 @@ export const api = {
     write<MemoryProposal>('POST', '/api/memory/proposals', body),
   approveProposal: (id: string, body: MemoryApproveBody) =>
     write<MemoryApproval>('POST', `/api/memory/proposals/${encodeURIComponent(id)}/approve`, body),
-  ingest: (batch: BatchKind) => write<IngestResponse>('POST', '/api/admin/ingest', { batch }),
+  ingest: (batch: BatchKind, mode?: CaptureMode) => write<IngestResponse>('POST', '/api/admin/ingest', mode ? { batch, mode } : { batch }),
   sourcesOverview: () => read<SourcesOverview>('/api/sources/overview'),
   agents: () => read<AgentList>('/api/agents'),
   agentRuns: (limit = 50) => request<AgentRunList>('GET', '/api/agents/runs', { query: { limit: String(limit) } }),
@@ -161,6 +161,7 @@ export const api = {
   pauseAgent: (id: string, paused: boolean) =>
     write<unknown>('POST', `/api/agents/${encodeURIComponent(id)}/pause`, { paused }),
   tourBookings: (snapshot?: string | null) => read<TourBookingList>('/api/tourism/bookings', snapshot),
+  competitors: (snapshot?: string | null) => read<CompetitorList>('/api/competitors', snapshot),
   testPay: (token: string) =>
     request<TestPayView>('GET', `/test-pay/${encodeURIComponent(token)}`),
 };

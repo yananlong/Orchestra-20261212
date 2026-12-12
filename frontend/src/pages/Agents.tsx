@@ -53,6 +53,10 @@ export function changesText(c: AgentRun['changes']): string {
   add(c.new_claims, 'new claim', 'new claims');
   add(c.new_evidence, 'new evidence item', 'new evidence items');
   add(c.new_cases, 'new review case', 'new review cases');
+  add(c.offers_new ?? 0, 'new competitor offer', 'new competitor offers');
+  add(c.offers_updated ?? 0, 'competitor offer updated', 'competitor offers updated');
+  add(c.price_changes ?? 0, 'price change', 'price changes');
+  add(c.seats_changes ?? 0, 'seat change', 'seat changes');
   return parts.length ? parts.join(', ') : 'No changes';
 }
 
@@ -112,7 +116,7 @@ export function AgentsPage() {
 
   const list = agents.data?.agents ?? [];
   const log = runs.data?.runs ?? [];
-  const nameOf = (r: AgentRun) => r.agent_name ?? list.find((a) => a.id === r.agent_id)?.name ?? r.agent_id ?? 'Unknown agent';
+  const nameOf = (r: AgentRun) => r.agent_name ?? list.find((a) => a.id === (r.agent_id ?? r.agent))?.name ?? r.agent_id ?? r.agent ?? 'Unknown agent';
 
   async function act(a: Agent, kind: 'run' | 'pause') {
     setBusyId(a.id);
@@ -169,7 +173,7 @@ export function AgentsPage() {
                   {log.map((r, i) => {
                     const to = compareTo(log, i);
                     return (
-                      <tr key={`${r.agent_id}-${r.started_at}-${i}`}>
+                      <tr key={`${r.agent_id ?? r.agent}-${r.started_at}-${i}`}>
                         <td>{friendlyTime(r.started_at)}</td>
                         <th scope="row">{nameOf(r)}</th>
                         <td><RunStatus run={r} /></td>

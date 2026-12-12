@@ -299,6 +299,17 @@ export async function mockHandle(method: string, path: string, q: Record<string,
       new_review_cases: b.batch === 'late_invoice' ? 1 : 0,
     };
   }
+  if (method === 'GET' && path === '/api/competitors') {
+    const s = snapOf(q);
+    if (s === 'unknown') throw new ApiError(404, 'not_found');
+    const snap: Snap = s === 'latest' ? 'B' : s;
+    return {
+      snapshot: snap === 'A' ? HASH_A : HASH_B, submitted_at: snap === 'A' ? '2026-12-12T10:59:00Z' : T_B, captured_at: null,
+      freshness: s === 'latest' ? 'fresh' : 'historical', comparisons: [], competitor_sources: [],
+      policy_version: 'comparison-v1', policy: { max_age_s: 900, max_skew_s: 300 }, evaluated_at: T_B, evaluation_time_basis: 'snapshot_submitted_at',
+      reason: 'no_competitor_observations',
+    };
+  }
   m = path.match(/^\/test-pay\/([^/]+)$/);
   if (method === 'GET' && m) {
     if (m[1] !== 'mock-token-4471') throw new ApiError(404, 'not_found');

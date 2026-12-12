@@ -54,6 +54,7 @@ const BATCH_LABEL: Record<BatchKind, string> = {
   grouped_invoice: 'shared supplier invoice added',
   supplier_clarification: 'supplier reply added',
   refresh: 'portal re-read',
+  competitor_catalogue: 'competitor catalogue read',
 };
 export const batchLabel = (k: BatchKind): string => BATCH_LABEL[k];
 

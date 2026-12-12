@@ -1,0 +1,26 @@
+{
+  "sources": [
+    {
+      "id": "london-catalogue",
+      "site_url": "/catalogue/",
+      "mode": "catalogue_listing",
+      "max_offers": 500,
+      "max_pages": 300,
+      "displayed_price_is_final": true
+    }
+  ],
+  "product_mappings": [
+    {
+      "platform": "tideline",
+      "product_id": "T-01",
+      "similarity_group": "g-001",
+      "kind": "comparable"
+    },
+    {
+      "platform": "tideline",
+      "product_id": "T-05",
+      "similarity_group": "g-021",
+      "kind": "comparable"
+    }
+  ]
+}

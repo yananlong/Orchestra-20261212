@@ -706,7 +706,7 @@ pub fn orders_rows() -> Vec<Row> {
 /// The five bookings of the fixture book. Only 4471 states a pickup.
 pub fn bookings_rows() -> Vec<Row> {
     [
-        ("4471", "confirmed", Some(("2026-12-15", "09:00", "Europe/Paris")), Some("R1"), 90_000, Some("2026-12-12T10:07:00Z")),
+        ("4471", "confirmed", Some(("2026-12-15", "09:00", "Europe/London")), Some("R1"), 90_000, Some("2026-12-12T10:07:00Z")),
         ("4472", "completed", None, Some("R2"), 50_000, Some("2026-12-10T12:00:00Z")),
         ("4473", "confirmed", None, Some("R3"), 30_000, Some("2026-12-11T09:30:00Z")),
         ("4474", "confirmed", None, None, 0, None),
@@ -776,7 +776,7 @@ pub fn reference_offer_rows() -> Vec<Row> {
         ("pickup", text("Central pickup included")),
         ("inclusions", text("Mandatory fees and taxes included")),
         ("fees_taxes", text("included")),
-        ("cancellation", text("Full refund until 2026-12-13 12:00 Europe/Paris")),
+        ("cancellation", text("Full refund until 2026-12-13 12:00 Europe/London")),
         ("availability", text("available")),
         ("price_cents", Cell::Cents(120_000)),
         ("price_basis", text("per_group")),

@@ -3,19 +3,43 @@ import { api } from '../api/client';
 import { ContextBar, ErrorNote, EvidenceList, Loading, Money, Section, StatusPill } from '../components/ui';
 import { useLoad, useSnapshotParam } from '../lib/hooks';
 import {
-  allocationStateText, bookingStatusText, caseLabel, claimStateText, claimWhen, commissionStateText, dueText, formatMoney, formatSigned,
+  allocationStateText, bookingStatusText, caseLabel, claimStateText, claimWhen, friendlyTime, commissionStateText, dueText, formatMoney, formatSigned,
   marginStateText, settlementPlain, staleAsOfText,
 } from '../lib/format';
 import type { Claim } from '../api/types';
 import { Provenance } from '../components/Provenance';
 import { traceFieldsFromClaims } from '../lib/provenance';
 
+/** What a claim says, in words: the pickup time and date it states, or its value. */
+export function claimText(c: Claim): string {
+  if (c.field !== 'pickup') return c.value ?? 'Unknown';
+  if (c.time && !c.date) return `${c.time}${c.timezone ? ` (${c.timezone})` : ''}`;
+  return claimWhen(c);
+}
+
+/** When on the call the value was said. */
+export function saidOnCall(statedAt: string | null | undefined): string | null {
+  return statedAt ? `Said on the call at ${friendlyTime(statedAt)}` : null;
+}
+
+/** The agreement of a client call claim with another source's claim. */
+export function agreementText(c: Claim): string | null {
+  const others = (c.agrees_with ?? []).filter((l) => l !== c.source_label);
+  if (!others.length) return null;
+  return `${c.source_label} agrees with ${others.join(' and ')}`;
+}
+
 export function ClaimCard({ c }: { c: Claim }) {
   const raw = [c.date, c.time, c.timezone].filter(Boolean).join(' ');
+  const call = saidOnCall(c.stated_at);
+  const agreement = agreementText(c);
   return (
-    <li className="claim">
+    <li className="claim" data-field={c.field}>
       <h3>{c.source_label}</h3>
-      <p className="claim-value" title={raw || undefined}>{claimWhen(c)}</p>
+      <p className="claim-value" title={raw || undefined}>{claimText(c)}</p>
+      {call ? <p className="muted small">{call}</p> : null}
+      {c.note ? <p className="muted small">{c.note}</p> : null}
+      {agreement ? <p className="note">{agreement}</p> : null}
       <StatusPill text={claimStateText(c.state)} tone={c.state === 'approved' ? 'ok' : 'pending'} />
       <details className="tech">
         <summary>Where this comes from</summary>
@@ -34,7 +58,7 @@ export function OrderDetailPage() {
   return (
     <>
       <p><Link to={withSnapshot('/orders')}>← Orders</Link></p>
-      <h1>{o ? `Booking ${o.booking_ref}` : 'Order'}</h1>
+      <h1>{o ? `Booking ${o.booking_ref}${o.product?.title ? `: ${o.product.title}` : ''}` : 'Order'}</h1>
       <p className="intro">What the customer owes, what we expect to keep, and what the sources say about the pickup time, with the evidence behind each.</p>
       <ContextBar env={data} />
       <ErrorNote error={error} onRetry={reload} />
@@ -145,6 +169,12 @@ export function OrderDetailPage() {
             {(data?.order?.claims ?? []).length ? (
               <ul className="claims">{(o.claims ?? []).filter((c) => c.field === 'pickup').map((c) => <ClaimCard key={c.claim_id} c={c} />)}</ul>
             ) : <p className="muted">{o.pickup.claims.length ? `${o.pickup.claims.length} pickup ${o.pickup.claims.length === 1 ? 'claim is' : 'claims are'} on record, but the details are not available here.` : 'No pickup claims have been captured yet.'}</p>}
+            {(o.claims ?? []).some((c) => c.field !== 'pickup') ? (
+              <>
+                <h3>Tour, party size and pickup place</h3>
+                <ul className="claims">{(o.claims ?? []).filter((c) => c.field !== 'pickup').map((c) => <ClaimCard key={c.claim_id} c={c} />)}</ul>
+              </>
+            ) : null}
             {o.review_cases.map((c) => (
               <p key={c}><Link to={withSnapshot(`/reviews/${c}`)} title={c}>Open the case: {caseLabel(c)}</Link></p>
             ))}

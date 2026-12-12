@@ -268,3 +268,7 @@ table.tours td > div { margin-top: 2px; }
 .alloc-line legend { padding: 0; }
 /* A long decision form takes the full width, with the source evidence below it, so no column runs far past the fold. */
 .two-col.one-col { grid-template-columns: 1fr; }
+
+/* Competitor prices: an undercut is stated in words and sign, the colour only repeats it. */
+table.competitors strong.undercut { color: var(--error-text); }
+table.competitors th[scope='row'] .muted { font-weight: normal; }

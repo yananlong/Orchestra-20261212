@@ -141,10 +141,10 @@ async fn structural_validation_has_a_failing_case_per_rule() {
     let mut c = ok.clone();
     c.get_mut(O).unwrap().html = "<html></html>".into();
     assert_eq!(code(&c), "page_malformed");
-    // provider mix is not HTML-checked: an HTML capture still needs its HTML
+    // a page relabelled as an HTML capture is held to the HTML rules (and fails them)
     let mut c = ok.clone();
     c.get_mut(O).unwrap().provider = CaptureProvider::Simulated;
-    assert_eq!(code(&c), "page_malformed");
+    assert_eq!(code(&c), "unexpected_final_url");
     // origin
     let mut c = ok.clone();
     c.get_mut(S).unwrap().final_url = "http://other.test/platform-api/v1/settlements".into();

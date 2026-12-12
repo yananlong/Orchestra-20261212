@@ -188,7 +188,7 @@ fn every_validation_rule_has_a_failing_case() {
     assert_eq!(code(&c), "bad_date");
     // pickup partially present
     let mut c = valid();
-    edit(&mut c, B, "<td data-field=\"pickup_timezone\">Europe/Paris</td>", "<td data-field=\"pickup_timezone\">unknown</td>");
+    edit(&mut c, B, "<td data-field=\"pickup_timezone\">Europe/London</td>", "<td data-field=\"pickup_timezone\">unknown</td>");
     assert_eq!(code(&c), "bad_pickup");
     // errors never echo hostile text
     let mut c = valid();

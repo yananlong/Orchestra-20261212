@@ -9,6 +9,7 @@ import { OrderDetailPage } from './pages/OrderDetail';
 import { CaseDetail } from './pages/CaseDetail';
 import { MemoryPage } from './pages/Memory';
 import { ComparePage } from './pages/Compare';
+import { CompetitorsPage } from './pages/Competitors';
 import { IngestPage } from './pages/Ingest';
 import { EventsPage } from './pages/Events';
 import { TestPayPage } from './pages/TestPay';
@@ -32,6 +33,7 @@ function Operator() {
         <Route path="reviews/:id" element={<CaseDetail />} />
         <Route path="memory" element={<MemoryPage />} />
         <Route path="compare" element={<ComparePage />} />
+        <Route path="competitors" element={<CompetitorsPage />} />
         <Route path="ingest" element={<IngestPage />} />
         <Route path="events" element={<EventsPage />} />
         <Route path="sources" element={<SourcesPage />} />

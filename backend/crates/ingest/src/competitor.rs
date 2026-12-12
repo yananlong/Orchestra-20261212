@@ -1,14 +1,16 @@
 //! Competitor catalogue capture and publication (docs/architecture.md#live-competitor-offers).
 //!
 //! The configured sources (`CompetitorConfig`, loaded server-side from a file an API
-//! request can never choose) name public catalogue data documents. Each document is
-//! fetched through a [`CompetitorAdapter`] (a plain local GET for the simulated
-//! demo, Firecrawl with `maxAge: 0` for the live path), verified record by record by
-//! `pecunia_firecrawl::catalogue::verify_catalogue`, and published as one
-//! `CompetitorCatalogue` batch: public external `Offer` observations with their source
-//! URL, acquisition interval, receipt and source-update times, beside encrypted
-//! evidence of the document itself. A reviewed product mapping relates our products
-//! to a catalogue similarity group through a `CanonicalProduct`.
+//! request can never choose) name the catalogue site's origin and `/catalogue/` prefix.
+//! Each capture reads the site's HTML pages through a [`CompetitorAdapter`] (plain local
+//! GETs for the simulated demo, Firecrawl for the live path: one crawl in `catalogue_full`,
+//! one scrape per listing page in `catalogue_listing`, always with `maxAge: 0`), parses them
+//! deterministically and verifies every offer (`pecunia_firecrawl::catalogue`), then
+//! publishes one `CompetitorCatalogue` batch: public external `Offer` observations with
+//! their source URL, acquisition interval, receipt and source-update times, the capture
+//! mode, the page each was read from and the crawl or scrape ID, beside encrypted evidence
+//! of the captured pages. A reviewed product mapping relates our products to a catalogue
+//! similarity group through a `CanonicalProduct`.
 //!
 //! Nothing here touches the portal batch, the portal's source health or payment links.
 
@@ -21,14 +23,24 @@ use std::time::Duration;
 
 use chrono::SecondsFormat;
 use pecunia_core::domain::{AcquisitionInterval, BatchKind, CaptureError, CaptureProvider, Clock, Edge, Node, NodeRef, Props, Scalar, StagedBatch, Timestamp};
-use pecunia_firecrawl::catalogue::{CatalogueOffer, CatalogueSource, MAX_DOCUMENT_BYTES};
-use pecunia_firecrawl::{FirecrawlClient, ScrapeRequest, TargetUrl};
+use pecunia_firecrawl::catalogue::{capture_catalogue, CatalogueOffer, CatalogueOutcome, CataloguePages, CatalogueSource, CapturedPage, CaptureMode, MAX_PAGE_BYTES, RejectedRecord, Verification};
+use pecunia_firecrawl::FirecrawlClient;
+use pecunia_firecrawl::catalogue_html;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::batches::BatchContext;
 use crate::error::IngestError;
 use crate::evidence::{evidence_id, sha256_hex};
+
+/// The provider name recorded in provenance, read from the settings the adapter reports.
+fn provider_of(settings: &Value) -> CaptureProvider {
+    if settings.get("adapter").and_then(Value::as_str) == Some("simulated_http_get") {
+        CaptureProvider::Simulated
+    } else {
+        CaptureProvider::Firecrawl
+    }
+}
 
 /// Health-journal source ID of a competitor catalogue source.
 pub fn health_source_id(source_id: &str) -> String {
@@ -62,9 +74,18 @@ impl CompetitorConfig {
     /// error whose detail names no file content.
     pub fn load(path: &Path) -> Result<Self, IngestError> {
         let text = std::fs::read_to_string(path).map_err(|_| config_error("configuration file could not be read"))?;
-        let config: CompetitorConfig =
-            serde_json::from_str(&text).map_err(|_| config_error("configuration file is not a valid competitor configuration"))?;
+        let config: CompetitorConfig = serde_json::from_str(&text).map_err(|_| config_error("configuration file is not a valid competitor configuration"))?;
         config.validate()?;
+        Ok(config)
+    }
+
+    /// The configuration with every source's site resolved: a source configured as the bare
+    /// `/catalogue/` prefix lives on `origin`, the origin the operator app itself is served from.
+    pub fn with_origin(&self, origin: &str) -> Result<Self, IngestError> {
+        let mut config = self.clone();
+        for source in &mut config.sources {
+            *source = source.with_origin(origin).map_err(|e| cap_err(&e.code, e.detail))?;
+        }
         Ok(config)
     }
 
@@ -78,7 +99,7 @@ impl CompetitorConfig {
             return Err(err("a source ID is repeated"));
         }
         let safe = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-        if self.product_mappings.iter().any(|m| !(safe(&m.platform) && safe(&m.product_id) && safe(&m.similarity_group) && matches!(m.kind.as_str(), "exact" | "comparable")))        {
+        if self.product_mappings.iter().any(|m| !(safe(&m.platform) && safe(&m.product_id) && safe(&m.similarity_group) && matches!(m.kind.as_str(), "exact" | "comparable"))) {
             return Err(err("a product mapping is not well formed"));
         }
         Ok(())
@@ -93,27 +114,18 @@ fn cap_err(code: &str, detail: impl Into<String>) -> CaptureError {
     CaptureError { code: code.to_owned(), detail: detail.into() }
 }
 
-/// One catalogue data document as fetched: the evidence every offer of this capture cites.
-#[derive(Debug, Clone)]
-pub struct CompetitorDocument {
-    pub source_id: String,
-    pub data_url: String,
-    pub body: Vec<u8>,
-    pub acquisition: AcquisitionInterval,
-    pub received_at: Timestamp,
-    pub provider: CaptureProvider,
-    pub provider_settings: Value,
-}
+pub type CaptureFuture<'a> = Pin<Box<dyn Future<Output = Result<CataloguePages, CaptureError>> + Send + 'a>>;
 
-pub type DocumentFuture<'a> = Pin<Box<dyn Future<Output = Result<CompetitorDocument, CaptureError>> + Send + 'a>>;
-
-/// Fetches one configured source's data document. No URL outside the configuration is ever requested.
+/// Reads one configured source's pages in `mode`. No URL outside the configuration, or
+/// linked from a page of it, is ever requested.
 pub trait CompetitorAdapter: Send + Sync {
     fn provider(&self) -> CaptureProvider;
-    fn capture<'a>(&'a self, source: &'a CatalogueSource) -> DocumentFuture<'a>;
+    fn capture<'a>(&'a self, source: &'a CatalogueSource, mode: CaptureMode) -> CaptureFuture<'a>;
 }
 
-/// Test and demo adapter: a plain HTTP GET of the configured document. Always labelled `Simulated`.
+/// Test and demo adapter: plain local GETs of the site's pages. Always labelled `Simulated`.
+/// `catalogue_listing` reads the index and the listing pages it links; `catalogue_full`
+/// follows every `.html` link under the prefix, up to the source's page budget.
 pub struct SimulatedCompetitorCapture {
     client: reqwest::Client,
     clock: Arc<dyn Clock>,
@@ -128,6 +140,29 @@ impl SimulatedCompetitorCapture {
             .expect("reqwest client");
         Self { client, clock }
     }
+
+    async fn get(&self, url: &str, source: &CatalogueSource) -> Result<CapturedPage, CaptureError> {
+        let lower = self.clock.now();
+        let resp = self.client.get(url).send().await.map_err(|_| cap_err("portal_unavailable", "request for a catalogue page failed"))?;
+        let status = resp.status();
+        if status.is_redirection() {
+            return Err(cap_err("unexpected_redirect", "a catalogue page redirected"));
+        }
+        let upper = self.clock.now();
+        if upper < lower {
+            return Err(cap_err("clock_uncertain", "receipt time precedes the request start"));
+        }
+        let final_url = resp.url().as_str().to_owned();
+        if !source.is_site_url(&final_url) {
+            return Err(cap_err("unexpected_final_url", "a catalogue page answered from another URL"));
+        }
+        let bytes = resp.bytes().await.map_err(|_| cap_err("portal_unavailable", "a catalogue page body was unreadable"))?;
+        if bytes.len() > MAX_PAGE_BYTES {
+            return Err(cap_err("document_too_large", "a catalogue page exceeds the size limit"));
+        }
+        let html = String::from_utf8_lossy(&bytes).to_string();
+        Ok(CapturedPage { url: final_url, page_status: status.as_u16(), html, acquisition: AcquisitionInterval { lower, upper, exact: false }, received_at: upper, capture_id: String::new() })
+    }
 }
 
 impl CompetitorAdapter for SimulatedCompetitorCapture {
@@ -135,113 +170,162 @@ impl CompetitorAdapter for SimulatedCompetitorCapture {
         CaptureProvider::Simulated
     }
 
-    fn capture<'a>(&'a self, source: &'a CatalogueSource) -> DocumentFuture<'a> {
+    fn capture<'a>(&'a self, source: &'a CatalogueSource, mode: CaptureMode) -> CaptureFuture<'a> {
         Box::pin(async move {
             let lower = self.clock.now();
-            let resp = self
-                .client
-                .get(&source.data_url)
-                .send()
-                .await
-                .map_err(|_| cap_err("portal_unavailable", "request for the catalogue document failed"))?;
-            let status = resp.status();
-            if status.is_redirection() {
-                return Err(cap_err("unexpected_redirect", "the catalogue document redirected"));
+            let index = self.get(&source.site_url, source).await?;
+            if index.page_status != 200 {
+                return Err(cap_err("portal_unavailable", format!("the catalogue index answered HTTP {}", index.page_status)));
             }
-            if !status.is_success() {
-                return Err(cap_err("portal_unavailable", format!("the catalogue document answered HTTP {}", status.as_u16())));
+            let mut pages = vec![index];
+            let prefix = source.prefix();
+            let mut queue: Vec<String> = match mode {
+                // Only the listing pages the index links to.
+                CaptureMode::CatalogueListing => catalogue_html::absolute_links(&pages[0].html, &source.site_url)
+                    .keys()
+                    .filter(|url| source.is_site_url(url) && reqwest::Url::parse(url).is_ok_and(|u| u.path().starts_with(&format!("{prefix}listing/")) && u.path().ends_with(".html")))
+                    .cloned()
+                    .take(pecunia_firecrawl::catalogue::MAX_LISTING_PAGES)
+                    .collect(),
+                // Every HTML page under the prefix, breadth first from the index.
+                CaptureMode::CatalogueFull => Vec::new(),
+            };
+            if matches!(mode, CaptureMode::CatalogueFull) {
+                let mut seen: HashSet<String> = HashSet::from([source.site_url.clone()]);
+                let mut frontier = vec![source.site_url.clone()];
+                while !frontier.is_empty() && pages.len() < source.max_pages as usize {
+                    let mut next = Vec::new();
+                    for url in &frontier {
+                        if *url != source.site_url {
+                            let page = self.get(url, source).await?;
+                            if page.page_status == 200 {
+                                pages.push(page);
+                            } else {
+                                // A page that could not be read is still a page of this capture.
+                                pages.push(CapturedPage { html: String::new(), ..page });
+                            }
+                            if pages.len() >= source.max_pages as usize {
+                                break;
+                            }
+                        }
+                        let html = pages.iter().rev().find(|p| &p.url == url).map(|p| p.html.clone()).unwrap_or_default();
+                        for link in catalogue_html::absolute_links(&html, url).keys() {
+                            if source.is_site_url(link) && reqwest::Url::parse(link).is_ok_and(|u| u.path().ends_with(".html")) && seen.insert(link.clone()) {
+                                next.push(link.clone());
+                            }
+                        }
+                    }
+                    queue = next;
+                    frontier = std::mem::take(&mut queue);
+                }
+            } else {
+                for url in &queue {
+                    // One listing page that cannot be read is held; the others still publish.
+                    match self.get(url, source).await {
+                        Ok(page) => pages.push(page),
+                        Err(err) => pages.push(CapturedPage {
+                            url: url.clone(),
+                            page_status: 0,
+                            html: String::new(),
+                            acquisition: AcquisitionInterval { lower, upper: lower, exact: false },
+                            received_at: lower,
+                            capture_id: format!("failed:{}", err.code),
+                        }),
+                    }
+                }
             }
-            if resp.url().as_str() != source.data_url {
-                return Err(cap_err("unexpected_final_url", "the final URL differs from the configured document URL"));
-            }
-            let bytes = resp.bytes().await.map_err(|_| cap_err("portal_unavailable", "the catalogue document body was unreadable"))?;
             let upper = self.clock.now();
-            if bytes.len() > MAX_DOCUMENT_BYTES {
-                return Err(cap_err("document_too_large", "the catalogue document exceeds the size limit"));
-            }
-            // A clock that did not advance gives a zero-width interval; one that went backwards is not trusted.
             if upper < lower {
                 return Err(cap_err("clock_uncertain", "receipt time precedes the request start"));
             }
-            Ok(CompetitorDocument {
+            for (n, page) in pages.iter_mut().enumerate() {
+                if page.capture_id.is_empty() {
+                    page.capture_id = format!("simulated:{}", n + 1);
+                }
+            }
+            // As with Firecrawl: a full read is one crawl with one ID, a listing read has one ID per page.
+            let capture_id = match mode {
+                CaptureMode::CatalogueFull => format!("simulated:crawl-{}", uuid::Uuid::new_v4().simple()),
+                CaptureMode::CatalogueListing => String::new(),
+            };
+            Ok(CataloguePages {
                 source_id: source.id.clone(),
-                data_url: source.data_url.clone(),
-                body: bytes.to_vec(),
-                acquisition: AcquisitionInterval { lower, upper, exact: false },
-                received_at: upper,
-                provider: CaptureProvider::Simulated,
-                provider_settings: json!({ "adapter": "simulated_http_get", "cache": "none" }),
+                mode,
+                capture_id,
+                pages,
+                provider_settings: json!({ "adapter": "simulated_http_get", "cache": "none", "mode": mode.as_str() }),
             })
         })
     }
 }
 
-/// Live adapter: one fresh Firecrawl scrape of the configured document (`maxAge: 0`,
-/// a reported cache hit or unknown cache state is rejected by the client).
-pub struct FirecrawlDocumentCapture {
+/// Live adapter: Firecrawl reads the pages (`maxAge: 0`; a reported cache hit or unknown
+/// cache state is rejected by the client), `pecunia_firecrawl::catalogue::capture_catalogue`
+/// decides the requests.
+pub struct FirecrawlCatalogueCapture {
     client: FirecrawlClient,
 }
 
-impl FirecrawlDocumentCapture {
+impl FirecrawlCatalogueCapture {
     pub fn new(client: FirecrawlClient) -> Self {
         Self { client }
     }
 }
 
-impl CompetitorAdapter for FirecrawlDocumentCapture {
+impl CompetitorAdapter for FirecrawlCatalogueCapture {
     fn provider(&self) -> CaptureProvider {
         CaptureProvider::Firecrawl
     }
 
-    fn capture<'a>(&'a self, source: &'a CatalogueSource) -> DocumentFuture<'a> {
+    fn capture<'a>(&'a self, source: &'a CatalogueSource, mode: CaptureMode) -> CaptureFuture<'a> {
         Box::pin(async move {
-            let target = TargetUrl::parse(&source.data_url).map_err(|_| cap_err("invalid_source", "the configured document URL is not an HTTPS target"))?;
-            let response = self.client.scrape(&ScrapeRequest::document(target)).await?;
-            let body = response
-                .raw_html
-                .ok_or_else(|| cap_err("invalid_capture", "capture returned no document body"))?
-                .into_bytes();
-            Ok(CompetitorDocument {
-                source_id: source.id.clone(),
-                data_url: source.data_url.clone(),
-                body,
-                acquisition: response.acquisition,
-                received_at: response.received_at,
-                provider: CaptureProvider::Firecrawl,
-                provider_settings: response.provider_settings,
-            })
+            match capture_catalogue(&self.client, source, mode).await.outcome {
+                CatalogueOutcome::Captured { pages } => Ok(CataloguePages {
+                    source_id: source.id.clone(),
+                    mode,
+                    capture_id: pages.first().map(|p| p.capture_id.clone()).unwrap_or_default(),
+                    pages,
+                    provider_settings: json!({ "provider": "firecrawl", "mode": mode.as_str(), "maxAge": 0, "formats": ["html"] }),
+                }),
+                CatalogueOutcome::Failed { code, detail } => Err(cap_err(&code, detail)),
+            }
         })
     }
 }
 
-/// A verified document: the offers it showed, and the records it did not turn into observations.
+/// A verified capture: the offers its pages showed, and the pages and offers it held.
 #[derive(Debug, Clone)]
 pub struct CapturedCatalogue {
     pub source: CatalogueSource,
-    pub document: CompetitorDocument,
+    pub captured: CataloguePages,
     pub offers: Vec<CatalogueOffer>,
-    pub rejected: Vec<String>,
+    pub rejected: Vec<RejectedRecord>,
+    pub pages_ignored: usize,
 }
 
-/// Verifies a fetched document against its source's rules. A document that is not a
-/// catalogue (`invalid_document`) is an error; an unusable record is only a rejection.
-pub fn verify_document(source: &CatalogueSource, document: &CompetitorDocument) -> Result<CapturedCatalogue, CaptureError> {
-    let body = std::str::from_utf8(&document.body).map_err(|_| cap_err("invalid_document", "the catalogue document is not UTF-8"))?;
-    let digest = sha256_hex(&document.body);
-    let (offers, rejected) = pecunia_firecrawl::catalogue::verify_catalogue(
-        source,
-        body,
-        document.acquisition,
-        document.received_at,
-        &digest,
-    );
-    if offers.is_empty()
-        && rejected.len() == 1
-        && rejected[0].reason == "invalid_document"
-    {
-        return Err(cap_err("invalid_document", "the fetched body is not a catalogue document"));
+impl CapturedCatalogue {
+    /// The pages as one JSON document: the evidence every offer of this capture cites.
+    pub fn evidence_body(&self) -> Vec<u8> {
+        json!({
+            "source_id": self.captured.source_id,
+            "site_url": self.source.site_url,
+            "mode": self.captured.mode.as_str(),
+            "capture_id": self.captured.capture_id,
+            "pages": self.captured.pages.iter().map(|p| json!({ "url": p.url, "page_status": p.page_status, "capture_id": p.capture_id, "acquired_lower": iso(p.acquisition.lower), "acquired_upper": iso(p.acquisition.upper), "html": p.html })).collect::<Vec<_>>(),
+        })
+        .to_string()
+        .into_bytes()
     }
-    Ok(CapturedCatalogue { source: source.clone(), document: document.clone(), offers, rejected: rejected.into_iter().map(|r| r.reason).collect() })
+}
+
+/// Verifies a capture's pages against its source's rules. A capture that read no page of
+/// the catalogue at all (`invalid_document`) is an error; a held page or offer is only a rejection.
+pub fn verify_capture(source: &CatalogueSource, captured: &CataloguePages) -> Result<CapturedCatalogue, CaptureError> {
+    let Verification { offers, rejected, pages_ignored } = pecunia_firecrawl::catalogue::verify_catalogue(source, captured.mode, &captured.pages);
+    if captured.pages.is_empty() || (offers.is_empty() && rejected.is_empty()) {
+        return Err(cap_err("invalid_document", "the capture read no catalogue page"));
+    }
+    Ok(CapturedCatalogue { source: source.clone(), captured: captured.clone(), offers, rejected, pages_ignored })
 }
 
 fn iso(t: Timestamp) -> String {
@@ -310,42 +394,49 @@ pub fn build_competitor_batch(
             edges.push(Edge { rel: rel.to_owned(), src, dst, props: p });
         }
     };
+    // The evidence's acquisition interval spans every page read; receipt is the last page's.
+    let span = |doc: &CataloguePages| AcquisitionInterval { lower: doc.pages.iter().map(|p| p.acquisition.lower).min().unwrap(), upper: doc.pages.iter().map(|p| p.acquisition.upper).max().unwrap(), exact: doc.pages.iter().all(|p| p.acquisition.exact) };
     let mut times = serde_json::Map::new();
     let mut canon = format!("{:?}\n", BatchKind::CompetitorCatalogue);
     let mut offer_count = 0;
 
     for cap in captures {
-        let (source, doc) = (&cap.source, &cap.document);
-        let provider = format!("{:?}", doc.provider).to_lowercase();
-        canon.push_str(&format!("{}={}{}\n", source.id, source.data_url, sha256_hex(&doc.body)));
-        let ev = evidence_id("competitor_catalogue", &source.data_url, &doc.body);
+        let (source, doc) = (&cap.source, &cap.captured);
+        let provider = format!("{:?}", provider_of(&doc.provider_settings)).to_lowercase();
+        let body = cap.evidence_body();
+        canon.push_str(&format!("{}={}{}\n", source.id, source.site_url, sha256_hex(&body)));
+        let ev = evidence_id("competitor_catalogue", &source.site_url, &body);
         if let Some(store) = ctx.evidence {
-            store.put(&ev, &doc.body)?;
+            store.put(&ev, &body)?;
         }
+        let (acq, received) = (span(doc), doc.pages.iter().map(|p| p.received_at).max().unwrap());
+        let document_updated = cap.offers.iter().filter_map(|o| o.document_updated_at.clone()).max();
         node(
             "Evidence",
             &ev,
             props(vec![
                 ("source_type", s("competitor_catalogue")),
-                ("locator", s(source.data_url.clone())),
-                ("url", s(source.data_url.clone())),
+                ("locator", s(format!("{}#{}", source.site_url, cap.captured.capture_id))),
+                ("url", s(source.site_url.clone())),
+                ("capture_mode", s(cap.captured.mode.as_str())),
+                ("capture_id", s(cap.captured.capture_id.clone())),
                 ("visibility", s("public_external")),
-                ("source_time", doc_offers_updated_at(cap).map(s).into()),
+                ("source_time", document_updated.clone().map(s).into()),
                 ("precision", s("second")),
                 ("observed_at", s(iso(ctx.now))),
-                ("acquired_lower", s(iso(doc.acquisition.lower))),
-                ("acquired_upper", s(iso(doc.acquisition.upper))),
-                ("acquisition_exact", Scalar::Bool(doc.acquisition.exact)),
-                ("received_at", s(iso(doc.received_at))),
+                ("acquired_lower", s(iso(acq.lower))),
+                ("acquired_upper", s(iso(acq.upper))),
+                ("acquisition_exact", Scalar::Bool(acq.exact)),
+                ("received_at", s(iso(received))),
                 ("provider", s(provider.clone())),
                 ("batch_id", s(ctx.batch_id.clone())),
-                ("digest", s(sha256_hex(&doc.body))),
+                ("pages", Scalar::Int(cap.captured.pages.len() as i64)),
+                ("digest", s(sha256_hex(&body))),
             ]),
             &mut nodes,
         );
         let platform_key = format!("catalogue:{}", source.id);
-        node("Platform", &platform_key, props(vec![("name", s(source.id.clone())), ("kind", s("public_external")), ("data_url", s(source.data_url.clone()))]), &mut nodes);
-        let document_updated = cap.offers.first().and_then(|o| o.document_updated_at.clone());
+        node("Platform", &platform_key, props(vec![("name", s(source.id.clone())), ("kind", s("public_external")), ("site_url", s(source.site_url.clone()))]), &mut nodes);
         for offer in &cap.offers {
             offer_count += 1;
             let key = offer_key(&source.id, &offer.offer_ref);
@@ -363,13 +454,12 @@ pub fn build_competitor_batch(
                     ("operator", offer.operator.clone().map(s).into()),
                     ("category", offer.category.clone().map(s).into()),
                     ("similarity_group", offer.similarity_group.clone().map(s).into()),
-                    ("raw_price_text", offer.raw_price_text.clone().map(s).into()),
+                    ("raw_price_text", s(offer.raw_price_text.clone())),
                     ("price_amount", s(offer.amount.clone())),
                     ("currency", s(offer.currency.clone())),
                     ("price_basis", s(offer.price_basis.clone())),
                     ("fees_taxes", s(format!("{:?}", offer.fees_taxes).to_lowercase())),
                     ("fees_text", offer.fees_text.clone().map(s).into()),
-                    ("taxes_text", offer.taxes_text.clone().map(s).into()),
                     ("duration_hours", offer.duration_hours.map(|h| Scalar::Int(h.round() as i64)).into()),
                     ("duration_text", offer.duration_text.clone().map(s).into()),
                     ("pickup", offer.pickup.clone().map(s).into()),
@@ -383,11 +473,13 @@ pub fn build_competitor_batch(
                     ("acquired_upper", s(iso(offer.acquisition.upper))),
                     ("acquisition_exact", Scalar::Bool(offer.acquisition.exact)),
                     ("received_at", s(iso(offer.received_at))),
-                    ("source_updated_at", offer.source_updated_at.clone().map(s).into()),
+                    ("source_updated_at", s(offer.source_updated_at.clone())),
                     ("document_updated_at", document_updated.clone().map(s).into()),
                     ("capture_provider", s(provider.clone())),
-                    ("evidence_id", s(ev.clone())),
-                    ("document_digest", s(offer.document_digest.clone())),
+                    ("capture_mode", s(offer.capture_mode.clone())),
+                    ("page_url", s(offer.page_url.clone())),
+                    ("observed_on", (!offer.observed_on.is_empty()).then(|| s(offer.observed_on.join("; "))).into()),
+                    ("page_digest", s(offer.page_digest.clone())),
                 ]),
                 &mut nodes,
             );
@@ -400,15 +492,16 @@ pub fn build_competitor_batch(
             }
         }
         let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
-        for r in &cap.rejected {
+        for r in cap.rejected.iter().map(|r| &r.reason) {
             *reasons.entry(r.clone()).or_insert(0) += 1;
         }
         times.insert(
             health_source_id(&source.id),
             json!({
-                "source_id": source.id, "data_url": source.data_url, "provider": provider,
-                "acquired_lower": iso(doc.acquisition.lower), "acquired_upper": iso(doc.acquisition.upper), "exact": doc.acquisition.exact,
-                "received_at": iso(doc.received_at), "document_updated_at": document_updated,
+                "source_id": source.id, "site_url": source.site_url, "provider": provider, "mode": cap.captured.mode.as_str(),
+                "capture_id": cap.captured.capture_id, "pages": cap.captured.pages.len(), "pages_ignored": cap.pages_ignored,
+                "acquired_lower": iso(acq.lower), "acquired_upper": iso(acq.upper), "exact": acq.exact, "capture_id": doc.capture_id,
+                "received_at": iso(received), "document_updated_at": document_updated,
                 "offers": cap.offers.len(), "rejected": cap.rejected.len(), "rejected_reasons": reasons,
             }),
         );
@@ -450,10 +543,6 @@ fn slot_dates(offer: &CatalogueOffer) -> String {
     dates.join(",")
 }
 
-fn doc_offers_updated_at(cap: &CapturedCatalogue) -> Option<String> {
-    cap.offers.first().and_then(|o| o.document_updated_at.clone())
-}
-
 /// Empty captures are not a publication: the caller reports the failed sources instead.
 pub fn any_offers(captures: &[CapturedCatalogue]) -> bool {
     captures.iter().any(|c| !c.offers.is_empty())
@@ -475,30 +564,43 @@ mod tests {
         BatchContext::new(at(11, 5), "batch-09", SECRET)
     }
 
-    fn source() -> CatalogueSource {
-        CatalogueSource::new("catalogue-a", "https://catalogue.example.test/data/catalogue.json", &["example.test".to_owned()], 500).unwrap()
+    fn source(mode: CaptureMode) -> CatalogueSource {
+        CatalogueSource::new("catalogue-a", "https://catalogue.example.test/catalogue/", mode, 500, 300, true).unwrap()
     }
 
-    fn tour(id: &str, group: &str, price: f64) -> Value {
-        json!({
-            "tour_id": id, "title": "Christmas Lights Evening Walking Tour", "operator_or_seller": "Lantern Walks London",
-            "similarity_group": group, "price_amount": price, "price_text": format!("€{price:.2}"), "currency": "EUR", "price_basis": "per_person",
-            "url": format!("https://lantern-walks-london.example.test/london/{id}"), "scraped_at": "2026-12-12T11:00:00Z",
-            "inclusions": ["Guide"], "slots": [{ "date": "2026-12-13", "time": "18:30", "seats_left": 4, "price_amount": 19.0 }],
-        })
+    fn shell(body: &str) -> String {
+        format!("<html><body><main>{body}</main><footer class=\"site-footer\"><p class=\"muted\">Catalogue last updated 2026-12-12T11:00:30Z. X</p></footer></body></html>")
     }
 
-    fn document(tours: Vec<Value>) -> CompetitorDocument {
-        let body = json!({ "currency": "EUR", "updated_at": "2026-12-12T11:00:30Z", "pricing": { "mandatory_fees_included": true, "taxes_included": true }, "tours": tours }).to_string();
-        CompetitorDocument {
-            source_id: "catalogue-a".into(),
-            data_url: "https://catalogue.example.test/data/catalogue.json".into(),
-            body: body.into_bytes(),
-            acquisition: AcquisitionInterval { lower: at(11, 4), upper: at(11, 5), exact: false },
-            received_at: at(11, 5),
-            provider: CaptureProvider::Firecrawl,
-            provider_settings: json!({ "provider": "firecrawl", "maxAge": 0 }),
+    fn card(id: &str, title: &str, price: &str) -> String {
+        card_at("", id, title, price)
+    }
+
+    /// A card on a page `depth` levels below the prefix (hrefs there are relative).
+    fn card_at(depth: &str, id: &str, title: &str, price: &str) -> String {
+        format!("<article class=\"card\"><h3><a href=\"{depth}tours/{id}.html\">{title}</a></h3><p class=\"price\">{price}</p><p><span class=\"label\">Operator:</span> Lantern Walks London · <span class=\"label\">Category:</span> Walking tour · <span class=\"label\">Duration:</span> 2 hr</p><p><span class=\"label\">Time slots:</span> 2026-12-13 18:30: 4 seats left</p><p class=\"muted\">Tour id {id} · last updated 2026-12-12T11:00:00Z</p></article>")
+    }
+
+    fn detail(id: &str, title: &str, price: &str, terms: &str, group: &str) -> String {
+        shell(&format!("<h1>{title}</h1><p class=\"muted\">Walking tour · offered by Lantern Walks London</p><p class=\"price\">{price} <span class=\"muted\">({terms})</span></p><p>Tour id <code>{id}</code> · last updated <time datetime=\"2026-12-12T11:00:00Z\">x</time></p><h2>What's included</h2><ul><li>Guide</li></ul><section id=\"similar\"><p class=\"muted\">Near-identical offers in the same comparison group ({group}).</p></section>"))
+    }
+
+    /// A full capture as an adapter returns it: the index with three cards, one detail page,
+    /// and a listing card whose price text does not show its amount.
+    fn captured(mode: CaptureMode) -> CataloguePages {
+        let acq = || AcquisitionInterval { lower: at(11, 4), upper: at(11, 5), exact: false };
+        let page = |url: &str, html: &str, id: &str| CapturedPage { url: url.to_owned(), page_status: 200, html: html.to_owned(), acquisition: acq(), received_at: at(11, 5), capture_id: id.to_owned() };
+        let mut pages = vec![
+            page("https://catalogue.example.test/catalogue/", &shell(&format!("{}{}", card("S-001", "Christmas Lights Evening Walking Tour", "€21.50 per person"), card("S-002", "Tower Tour", "€30.00 per person"))), "crawl-1"),
+            page("https://catalogue.example.test/catalogue/tours/S-001.html", &detail("S-001", "Christmas Lights Evening Walking Tour", "€21.50 per person", "EUR, per_person", "g-1"), "crawl-1"),
+        ];
+        if mode == CaptureMode::CatalogueListing {
+            pages.truncate(1);
+            pages[0].capture_id = "scrape:abc".to_owned();
+        } else {
+            pages.push(page("https://catalogue.example.test/catalogue/listing/page-2.html", &shell(&card_at("../", "S-003", "Other", "Price on request")), "crawl-1"));
         }
+        CataloguePages { source_id: "catalogue-a".into(), mode, capture_id: if mode == CaptureMode::CatalogueListing { String::new() } else { "crawl-1".into() }, pages, provider_settings: json!({ "mode": mode.as_str() }) }
     }
 
     fn mappings() -> Vec<ProductMapping> {
@@ -517,9 +619,10 @@ mod tests {
     }
 
     #[test]
-    fn a_verified_document_publishes_public_offers_with_provenance_and_mappings() {
-        let cap = verify_document(&source(), &document(vec![tour("S-001", "g-1", 21.5), tour("S-002", "g-2", 30.0), tour("bad", "g-1", 0.0)])).unwrap();
-        assert_eq!(cap.rejected, ["invalid_amount"]);
+    fn a_verified_capture_publishes_public_offers_with_provenance_and_mappings() {
+        let cap = verify_capture(&source(CaptureMode::CatalogueFull), &captured(CaptureMode::CatalogueFull)).unwrap();
+        assert_eq!(cap.rejected.iter().map(|r| r.reason.as_str()).collect::<Vec<_>>(), ["price_on_request"]);
+        assert_eq!(cap.offers.len(), 2);
         let b = build_competitor_batch(&[cap], &mappings(), "k-comp", &ctx()).unwrap();
 
         assert_eq!(b.kind, BatchKind::CompetitorCatalogue);
@@ -531,27 +634,37 @@ mod tests {
         assert_eq!(p("role"), "public_external");
         assert_eq!(p("visibility"), "public");
         assert_eq!(p("source_id"), "catalogue-a");
-        assert_eq!(p("source_url"), "https://lantern-walks-london.example.test/london/S-001");
-        assert_eq!(p("price_amount"), "21.5");
+        assert_eq!(p("source_url"), "https://catalogue.example.test/catalogue/tours/S-001.html");
+        assert_eq!(p("price_amount"), "21.50");
         assert_eq!(p("currency"), "EUR");
         assert_eq!(p("price_basis"), "per_person");
         assert_eq!(p("fees_taxes"), "included");
+        assert_eq!(p("capture_mode"), "catalogue_full");
+        assert_eq!(p("page_url"), "https://catalogue.example.test/catalogue/tours/S-001.html");
+        assert_eq!(p("observed_on"), "https://catalogue.example.test/catalogue/tours/S-001.html; https://catalogue.example.test/catalogue/");
+        assert_eq!(p("page_digest").len(), 64);
         assert_eq!(p("acquired_lower"), "2026-12-12T11:04:00Z");
         assert_eq!(p("acquired_upper"), "2026-12-12T11:05:00Z");
         assert_eq!(p("received_at"), "2026-12-12T11:05:00Z");
         assert_eq!(p("source_updated_at"), "2026-12-12T11:00:00Z");
         assert_eq!(p("document_updated_at"), "2026-12-12T11:00:30Z");
-        assert_eq!(p("capture_provider"), "firecrawl");
-        assert_eq!(p("slot_prices"), "2026-12-13|18:30|19|4");
-        assert_eq!(p("service_dates"), "2026-12-13");
+        assert_eq!(p("similarity_group"), "g-1");
         assert_eq!(p("inclusions"), "Guide");
         assert_eq!(p("operator"), "Lantern Walks London");
         assert_eq!(o.props.get("acquisition_exact"), Some(&Scalar::Bool(false)));
-        let ev = o.props.get("evidence_id").and_then(str_of).unwrap();
-        let e = node(&b, "Evidence", ev);
+        assert_eq!(o.props.get("duration_hours"), Some(&Scalar::Int(2)));
+        let card_only = node(&b, "Offer", "catalogue:catalogue-a:S-002");
+        assert_eq!(card_only.props.get("similarity_group"), None, "a card shows no group");
+        assert_eq!(card_only.props.get("page_url").and_then(str_of), Some("https://catalogue.example.test/catalogue/"));
+        let ev = b.nodes.iter().find(|n| n.label == "Evidence").map(|n| n.key.clone()).unwrap();
+        let e = node(&b, "Evidence", &ev);
+        assert_eq!(o.props.get("evidence_id"), None, "the offer itself carries no capture identity: an unchanged re-pull changes nothing on it");
         assert_eq!(e.props.get("source_type").and_then(str_of), Some("competitor_catalogue"));
         assert_eq!(e.props.get("visibility").and_then(str_of), Some("public_external"));
-        assert_eq!(e.props.get("url").and_then(str_of), Some("https://catalogue.example.test/data/catalogue.json"));
+        assert_eq!(e.props.get("url").and_then(str_of), Some("https://catalogue.example.test/catalogue/"));
+        assert_eq!(e.props.get("capture_mode").and_then(str_of), Some("catalogue_full"));
+        assert_eq!(e.props.get("capture_id").and_then(str_of), Some("crawl-1"));
+        assert_eq!(e.props.get("pages"), Some(&Scalar::Int(3)));
         assert_eq!(e.props.get("acquired_lower").and_then(str_of), Some("2026-12-12T11:04:00Z"));
         // Evidence observes each offer; each offer is listed on its platform and matches its group.
         let has = |rel: &str, src: (&str, &str), dst: (&str, &str)| b.edges.iter().any(|e| e.rel == rel && (e.src.label.as_str(), e.src.key.as_str()) == src && (e.dst.label.as_str(), e.dst.key.as_str()) == dst);
@@ -561,16 +674,33 @@ mod tests {
         let m = b.edges.iter().find(|e| e.rel == "MATCHES" && e.src.key == "tideline:T-01").unwrap();
         assert_eq!(m.dst.key, "group:g-1");
         assert_eq!(m.props.get("kind").and_then(str_of), Some("comparable"));
-        assert_eq!(b.source_times["competitor:catalogue-a"]["offers"], 2);
-        assert_eq!(b.source_times["competitor:catalogue-a"]["rejected_reasons"], json!({ "invalid_amount": 1 }));
+        let times = &b.source_times["competitor:catalogue-a"];
+        assert_eq!((times["offers"].clone(), times["pages"].clone(), times["mode"].clone()), (json!(2), json!(3), json!("catalogue_full")));
+        assert_eq!(times["rejected_reasons"], json!({ "price_on_request": 1 }));
         assert_eq!(b.nodes.iter().filter(|n| n.label == "Offer").count(), 2);
     }
 
     #[test]
-    fn a_body_that_is_not_a_catalogue_is_an_error_and_nothing_is_invented() {
-        let mut doc = document(vec![]);
-        doc.body = b"<html>not a catalogue</html>".to_vec();
-        let err = verify_document(&source(), &doc).err().expect("not a catalogue");
+    fn a_listing_capture_publishes_what_its_cards_show_and_nothing_more() {
+        let cap = verify_capture(&source(CaptureMode::CatalogueListing), &captured(CaptureMode::CatalogueListing)).unwrap();
+        assert_eq!(cap.offers.len(), 2);
+        let b = build_competitor_batch(&[cap], &[], "k", &ctx()).unwrap();
+        let o = node(&b, "Offer", "catalogue:catalogue-a:S-001");
+        assert_eq!(o.props.get("capture_mode").and_then(str_of), Some("catalogue_listing"));
+        assert_eq!(o.props.get("similarity_group"), None);
+        assert_eq!(o.props.get("inclusions"), None);
+        assert_eq!(o.props.get("cancellation"), None);
+        assert_eq!(o.props.get("slot_prices"), None, "a card lists slots without prices");
+        assert_eq!(o.props.get("service_dates").and_then(str_of), Some("2026-12-13"));
+    }
+
+    #[test]
+    fn a_capture_that_read_no_catalogue_page_is_an_error_and_nothing_is_invented() {
+        let doc = CataloguePages { source_id: "catalogue-a".into(), mode: CaptureMode::CatalogueListing, capture_id: String::new(), pages: vec![], provider_settings: json!({}) };
+        let err = verify_capture(&source(CaptureMode::CatalogueListing), &doc).err().expect("no page");
+        assert_eq!(err.code, "invalid_document");
+        let stray = CapturedPage { url: "https://catalogue.example.test/other.html".into(), page_status: 200, html: "<p>x</p>".into(), acquisition: AcquisitionInterval { lower: at(11, 4), upper: at(11, 4), exact: false }, received_at: at(11, 4), capture_id: "c".into() };
+        let err = verify_capture(&source(CaptureMode::CatalogueListing), &CataloguePages { pages: vec![stray], ..doc.clone() }).err().expect("not a catalogue page");
         assert_eq!(err.code, "invalid_document");
         let b = build_competitor_batch(&[], &mappings(), "k", &ctx()).unwrap();
         assert!(b.nodes.iter().all(|n| n.label == "CanonicalProduct"), "only the mapping's canonical product");
@@ -578,17 +708,21 @@ mod tests {
     }
 
     #[test]
-    fn the_configuration_is_validated_on_load() {
+    fn the_configuration_is_validated_on_load_and_resolved_against_the_origin() {
         let dir = tempfile::tempdir().unwrap();
         let good = dir.path().join("good.json");
-        std::fs::write(&good, json!({ "sources": [{ "id": "catalogue-a", "data_url": "https://catalogue.example.test/data/catalogue.json", "offer_host_suffixes": ["example.test"], "max_offers": 500 }], "product_mappings": [{ "platform": "tideline", "product_id": "T-01", "similarity_group": "g-1", "kind": "comparable" }] }).to_string()).unwrap();
+        std::fs::write(&good, json!({ "sources": [{ "id": "catalogue-a", "site_url": "/catalogue/", "mode": "catalogue_listing", "displayed_price_is_final": true }], "product_mappings": [{ "platform": "tideline", "product_id": "T-01", "similarity_group": "g-1", "kind": "comparable" }] }).to_string()).unwrap();
         let config = CompetitorConfig::load(&good).unwrap();
-        assert_eq!(config.sources.len(), 1);
         assert_eq!(config.product_mappings, mappings());
+        assert_eq!(config.sources[0].site_url, "/catalogue/");
+        let resolved = config.with_origin("http://127.0.0.1:8000").unwrap();
+        assert_eq!(resolved.sources[0].site_url, "http://127.0.0.1:8000/catalogue/");
+        assert_eq!(resolved.sources[0].mode, CaptureMode::CatalogueListing);
         for (name, body) in [
             ("empty", "{}"),
-            ("bad-kind", r#"{"sources":[{"id":"a","data_url":"https://c.example.test/d.json","offer_host_suffixes":["example.test"],"max_offers":5}],"product_mappings":[{"platform":"tideline","product_id":"T-01","similarity_group":"g-1","kind":"exact-ish"}]}"#),
-            ("bad-url", r#"{"sources":[{"id":"a","data_url":"http://c.example.test/d.json","offer_host_suffixes":["example.test"],"max_offers":5}]}"#),
+            ("bad-kind", r#"{"sources":[{"id":"a","site_url":"https://c.example.test/catalogue/"}],"product_mappings":[{"platform":"tideline","product_id":"T-01","similarity_group":"g-1","kind":"exact-ish"}]}"#),
+            ("bad-url", r#"{"sources":[{"id":"a","site_url":"http://c.example.test/catalogue/"}]}"#),
+            ("bad-mode", r#"{"sources":[{"id":"a","site_url":"https://c.example.test/catalogue/","mode":"everything"}]}"#),
         ] {
             let path = dir.path().join(name);
             std::fs::write(&path, body).unwrap();
@@ -603,26 +737,59 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_simulated_adapter_fetches_the_configured_document_over_local_http() {
-        use axum::{Router, routing::get};
-        let body: Arc<String> = Arc::new(json!({ "tours": [tour("S-001", "g-1", 21.5)] }).to_string());
-        let served = body.clone();
-        let app = Router::new().route("/data/catalogue.json", get(move || { let b = served.clone(); async move { ([("content-type", "application/json")], b.to_string()) } }));
+    async fn the_simulated_adapter_reads_the_pages_over_local_http_in_both_modes() {
+        use axum::Router;
+        let index = shell(&format!("<a href=\"listing/page-2.html\">2</a><a href=\"category/x.html\">c</a>{}", card("S-001", "Christmas Lights Evening Walking Tour", "€21.50 per person")));
+        let listing = shell(&format!("<a href=\"../tours/S-002.html\">t</a>{}", card_at("../", "S-002", "Tower Tour", "€30.00 per person")));
+        let tour = shell(&detail("S-002", "Tower Tour", "€30.00 per person", "EUR, per_person", "g-2"));
+        let pages: Arc<std::collections::BTreeMap<String, String>> = Arc::new([
+            ("/catalogue/".to_owned(), index),
+            ("/catalogue/listing/page-2.html".to_owned(), listing),
+            ("/catalogue/tours/S-002.html".to_owned(), tour),
+            ("/catalogue/category/x.html".to_owned(), shell(&card_at("../", "S-003", "Other", "€1.00 per person"))),
+        ]
+        .into_iter()
+        .collect());
+        let app = Router::new().fallback(move |uri: axum::http::Uri| {
+            let pages = pages.clone();
+            async move {
+                match pages.get(uri.path()) {
+                    Some(html) => ([(("content-type", "text/html"))], html.clone()).into_response(),
+                    None => axum::http::StatusCode::NOT_FOUND.into_response(),
+                }
+            }
+        });
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-        let source = CatalogueSource::new("mock", &format!("{base}/data/catalogue.json"), &["example.test".to_owned()], 5).unwrap();
         let adapter = SimulatedCompetitorCapture::with_clock(Arc::new(pecunia_core::domain::FrozenClock::at(at(11, 5))));
-        let doc = adapter.capture(&source).await.unwrap();
-        assert_eq!(doc.provider, CaptureProvider::Simulated);
-        assert_eq!(doc.body, body.as_bytes());
-        assert_eq!((doc.acquisition.lower, doc.acquisition.upper), (at(11, 5), at(11, 5)));
-        assert!(!doc.acquisition.exact);
-        let cap = verify_document(&source, &doc).unwrap();
-        assert_eq!(cap.offers.len(), 1);
-        // A missing document is a source failure, not an empty capture.
-        let missing = CatalogueSource::new("mock", &format!("{base}/data/missing.json"), &["example.test".to_owned()], 5).unwrap();
-        assert_eq!(adapter.capture(&missing).await.err().unwrap().code, "portal_unavailable");
+        use axum::response::IntoResponse;
+
+        // Listing mode: the index and the listing page it links, nothing else.
+        let listing_source = CatalogueSource::new("mock", &format!("{base}/catalogue/"), CaptureMode::CatalogueListing, 50, 300, true).unwrap();
+        let doc = adapter.capture(&listing_source, CaptureMode::CatalogueListing).await.unwrap();
+        let urls: Vec<&str> = doc.pages.iter().map(|p| p.url.as_str()).collect();
+        assert_eq!(urls, [format!("{base}/catalogue/").as_str(), format!("{base}/catalogue/listing/page-2.html").as_str()]);
+        assert!(doc.pages.iter().all(|p| p.capture_id.starts_with("simulated:") && p.acquisition.lower == at(11, 5) && !p.acquisition.exact));
+        let cap = verify_capture(&listing_source, &doc).unwrap();
+        assert_eq!(cap.offers.len(), 2);
+        assert!(cap.offers.iter().all(|o| o.capture_mode == "catalogue_listing" && o.similarity_group.is_none()));
+
+        // Full mode: every HTML page under the prefix, merged by tour ID.
+        let full_source = CatalogueSource::new("mock", &format!("{base}/catalogue/"), CaptureMode::CatalogueFull, 50, 300, true).unwrap();
+        let doc = adapter.capture(&full_source, CaptureMode::CatalogueFull).await.unwrap();
+        let read: Vec<_> = doc.pages.iter().filter(|p| p.page_status == 200).map(|p| p.url.as_str()).collect();
+        assert_eq!(read, [format!("{base}/catalogue/").as_str(), format!("{base}/catalogue/category/x.html").as_str(), format!("{base}/catalogue/listing/page-2.html").as_str(), format!("{base}/catalogue/tours/S-002.html").as_str()], "tour pages the mock does not serve answer 404 and are held");
+        assert!(doc.pages.iter().any(|p| p.page_status == 404));
+        let cap = verify_capture(&full_source, &doc).unwrap();
+        assert_eq!(cap.offers.len(), 3, "S-003 repeats on a category page; tours merge");
+        let s2 = cap.offers.iter().find(|o| o.offer_ref == "S-002").unwrap();
+        assert_eq!(s2.similarity_group.as_deref(), Some("g-2"));
+        assert_eq!(s2.page_url, format!("{base}/catalogue/tours/S-002.html"));
+        assert_eq!(s2.observed_on.len(), 2, "seen on a listing page and on its own page");
+
+        // A site that cannot be read is a source failure, not an empty capture.
+        let missing = CatalogueSource::new("mock", &format!("{base}/missing/"), CaptureMode::CatalogueListing, 50, 300, true);
+        assert!(missing.is_err(), "a site URL must end with /catalogue/");
     }
 }
-

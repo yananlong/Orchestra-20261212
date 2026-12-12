@@ -1,76 +1,101 @@
 //! Competitor catalogue capture (`competitor_catalogue`) and `GET /api/competitors` end to end,
-//! over a real gateway and server with a mock competitor catalogue (a local static data file).
+//! over a real gateway and server with a mock competitor catalogue: a local static site whose
+//! HTML pages have the shape `catalogue-site/tools/build_pages.py` generates.
 //!
 //! Cases: an eligible cheaper exact match, a stale offer that is therefore not actionable, a
-//! currency mismatch, and a comparable (non-exact) product through a reviewed mapping.
+//! currency mismatch, a comparable (non-exact) product through a reviewed mapping, a page that
+//! fails validation and is held, both capture modes, and a failed capture.
 
 mod common;
 
 use std::sync::{Arc, Mutex};
 
-use axum::{Router, http::StatusCode, response::IntoResponse, routing::get};
+use axum::{Router, http::StatusCode, response::IntoResponse};
 use common::*;
 use pecunia_core::domain::{FrozenClock, HealthState};
 use pecunia_ledger::testing::spawn_gateway;
 use serde_json::{Value, json};
 
-/// A competitor catalogue that serves its one data file, or fails.
-async fn catalogue(mode: Arc<Mutex<bool>>) -> String {
-    let app = Router::new().route(
-        "/data/catalogue.json",
-        get(move || {
-            let down = mode.clone();
-            async move { if *down.lock().unwrap() { StatusCode::SERVICE_UNAVAILABLE.into_response() } else { ([("content-type", "application/json")], document()).into_response() } }
-        }),
-    );
+/// A competitor catalogue of static HTML pages in the generated site's shape (index with cards,
+/// listing pages, one page per tour), or one that answers 503 to everything.
+async fn catalogue(pages: Arc<Mutex<Option<Vec<(String, String)>>>>) -> String {
+    let app = Router::new().fallback(move |uri: axum::http::Uri| {
+        let pages = pages.clone();
+        async move {
+            let guard = pages.lock().unwrap();
+            match guard.as_ref().and_then(|p| p.iter().find(|(path, _)| path == uri.path())) {
+                Some((_, html)) => ([(("content-type", "text/html"))], html.clone()).into_response(),
+                None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            }
+        }
+    });
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
     format!("http://{addr}")
 }
 
-/// The catalogue's data document. Prices are per person in EUR unless stated; every price
-/// includes mandatory fees and taxes, as the document states.
-fn with(k: &str, v: Value, mut tour: Value) -> Value {
-    tour[k] = v;
-    tour
+const UPDATED: &str = "2026-12-12T10:45:00Z";
+
+fn page(body: &str) -> String {
+    format!("<html><body><main>{body}</main><footer class=\"site-footer\"><p class=\"muted\">Catalogue last updated 2026-12-12T10:45:00Z. Rivalview is a standalone competitor catalogue.</p></footer></body></html>")
 }
 
-fn document() -> String {
-    let tour = |id: &str, title: &str, group: &str, price: f64, currency: &str, basis: &str, scraped_at: &str, slots: Value| {
-        json!({
-            "tour_id": id, "title": title, "operator_or_seller": "Lantern Walks London", "category": "Christmas & seasonal",
-            "similarity_group": group, "price_amount": price, "price_text": format!("{currency} {price:.2}"), "currency": currency, "price_basis": basis,
-            "url": format!("https://lantern-walks-london.example.test/london/{id}"), "scraped_at": scraped_at, "duration_hours": 2, "duration_text": "2 hours",
-            "meeting_or_pickup_text": "Charing Cross Station entrance", "inclusions": ["Guide", "Mulled wine"],
-            "cancellation_text": "Free cancellation up to 24 hours before the start.", "slots": slots,
-        })
-    };
-    json!({
-        "weekend": { "first_date": "2026-12-13", "last_date": "2026-12-14", "timezone": "Europe/London" },
-        "currency": "EUR", "updated_at": "2026-12-12T10:45:00Z",
-        "pricing": { "mandatory_fees_included": true, "taxes_included": true },
-        "tours": [
-            // Exact title of T-01: cheaper at the booked slot; the 19:00 slot and Sunday cost more.
-            tour("S-001", "Christmas Lights Evening Walking Tour", "g-lights", 21.5, "EUR", "per_person", "2026-12-12T10:45:00Z", json!([
-                { "date": "2026-12-13", "time": "18:30", "seats_left": 3, "price_amount": 20.0 },
-                { "date": "2026-12-13", "time": "19:00", "seats_left": 5, "price_amount": 21.0 },
-                { "date": "2026-12-14", "time": "18:30", "seats_left": 0, "price_amount": 19.0 },
-            ])),
-            // Exact title of T-01 in another currency and as a group too small for the party.
-            tour("S-002", "Christmas Lights Evening Walking Tour", "g-lights", 17.0, "GBP", "per_person", "2026-12-12T10:45:00Z", json!([])),
-            tour("S-003", "Christmas Lights Evening Walking Tour", "g-lights", 60.0, "EUR", "per_group", "2026-12-12T10:45:00Z", json!([])),
-            // Exact title of T-02, cheaper, but the catalogue's record was last updated hours ago.
-            with("group_size_max", json!(2), tour("S-004", "Tower of London and Thames River Cruise", "g-tower", 50.0, "EUR", "per_person", "2026-12-12T09:00:00Z", json!([]))),
-            // Exact title of T-05, only in GBP.
-            tour("S-006", "Borough Market Food Tasting Tour", "g-borough", 35.0, "GBP", "per_person", "2026-12-12T10:45:00Z", json!([])),
-            // Not an exact title of anything we sell.
-            tour("S-005", "Christmas Lights Evening Walking Tour (small group)", "g-lights", 30.0, "EUR", "per_person", "2026-12-12T10:45:00Z", json!([])),
-            // A record the policy rejects at capture: a price its display text does not show.
-            with("price_text", json!("EUR 99.00"), tour("S-007", "Christmas Lights Evening Walking Tour", "g-lights", 12.0, "EUR", "per_person", "2026-12-12T10:45:00Z", json!([]))),
-        ],
-    })
-    .to_string()
+/// A tour's card on a listing page `depth` levels below `/catalogue/` (hrefs are relative).
+fn card(depth: &str, id: &str, title: &str, price: &str, updated: &str, slots: &str) -> String {
+    let slots: String = if slots.is_empty() { String::new() } else { format!("<p><span class=\"label\">Time slots:</span> {slots}</p>") };
+    format!(
+        "<article class=\"card\"><h3><a href=\"{depth}tours/{id}.html\">{title}</a></h3><p class=\"price\">{price}</p><p><span class=\"label\">Operator:</span> Lantern Walks London · <span class=\"label\">Category:</span> Christmas lights &amp; evening walk · <span class=\"label\">Duration:</span> 2 hr</p><p><span class=\"label\">Meeting point:</span> Charing Cross Station entrance</p>{slots}<p class=\"muted\">Tour id {id} · last updated {updated}</p></article>"
+    )
+}
+
+/// A tour's own page: the card's facts and the full terms.
+fn tour_page(id: &str, title: &str, price: &str, updated: &str, group: &str, max_group: Option<usize>, slots: &[(&str, &str, i64, &str)]) -> String {
+    let rows: String = slots.iter().map(|(d, t, seats, p)| format!("<tr><td>{d}</td><td>{t}</td><td class=\"num\">{seats}</td><td class=\"num\">{p}</td></tr>")).collect();
+    let group_size = max_group.map(|n| format!(" · maximum group size {n}.")).unwrap_or_default();
+    // The terms the page states beside its price, consistent with the price text (as the generated pages are).
+    let terms = format!("{}, {}", if price.starts_with('£') { "GBP" } else { "EUR" }, if price.ends_with("per group") { "per_group" } else { "per_person" });
+    page(&format!(
+        "<h1>{title}</h1><p class=\"muted\">Christmas lights &amp; evening walk · offered by Lantern Walks London</p><p class=\"price\">{price} <span class=\"muted\">({terms})</span></p><p>Tour id <code>{id}</code> · last updated <time datetime=\"{updated}\">{updated}</time></p><h2>Overview</h2><p>A walk.</p><h2>What's included</h2><ul><li>Guide</li><li>Mulled wine</li></ul><h2>Meeting or pickup point</h2><p>Charing Cross Station entrance (Westminster)</p><h2>Duration and group size</h2><p>Duration 2 hr{group_size}</p><h2>Availability and price by time slot</h2><table class=\"table\"><tr><th>Date</th><th>Time</th><th>Seats left</th><th>Price</th></tr>{rows}</table><h2>Cancellation policy</h2><p>Free cancellation up to 24 hours before the start.</p><section id=\"similar\"><h2>Similar tours from other operators</h2><p class=\"muted\">Near-identical offers in the same comparison group ({group}).</p></section>"
+    ))
+}
+
+/// The catalogue's pages. Prices are per person in EUR unless stated; the configuration states
+/// that displayed prices are final (fees and taxes included).
+fn pages() -> Vec<(String, String)> {
+    let stale = "2026-12-12T09:00:00Z";
+    let lights = |price: &str| card("", "S-001", "Christmas Lights Evening Walking Tour", price, UPDATED, "2026-12-13 18:30: 3 seats left; 2026-12-13 19:00: 5 seats left");
+    let index_cards = format!(
+        "{}{}{}{}",
+        lights("€21.50 per person"),
+        card("", "S-002", "Christmas Lights Evening Walking Tour", "£17.00 per person", UPDATED, ""),
+        card("", "S-003", "Christmas Lights Evening Walking Tour", "€60.00 per group", UPDATED, ""),
+        card("", "S-004", "Tower of London and Thames River Cruise", "€50.00 per person", stale, ""),
+    );
+    vec![
+        // The index: four tours and the link to the next listing page.
+        ("/catalogue/".to_owned(), page(&format!("<a href=\"listing/page-2.html\">Next</a>{index_cards}"))),
+        // The second listing page: three tours and one whose price the page does not state.
+        (
+            "/catalogue/listing/page-2.html".to_owned(),
+            page(&format!(
+                "{}{}{}{}",
+                card("../", "S-006", "Borough Market Food Tasting Tour", "£35.00 per person", UPDATED, ""),
+                card("../", "S-005", "Christmas Lights Evening Walking Tour (small group)", "€30.00 per person", UPDATED, ""),
+                card("../", "S-007", "Christmas Lights Evening Walking Tour", "Price on request", UPDATED, ""),
+                ""
+            )),
+        ),
+        // Tour pages with the full terms.
+        ("/catalogue/tours/S-001.html".to_owned(), tour_page("S-001", "Christmas Lights Evening Walking Tour", "€21.50 per person", UPDATED, "g-lights", None, &[("2026-12-13", "18:30", 3, "€20.00"), ("2026-12-13", "19:00", 5, "€21.00"), ("2026-12-14", "18:30", 0, "€19.00")])),
+        ("/catalogue/tours/S-002.html".to_owned(), tour_page("S-002", "Christmas Lights Evening Walking Tour", "£17.00 per person", UPDATED, "g-lights", None, &[])),
+        ("/catalogue/tours/S-003.html".to_owned(), tour_page("S-003", "Christmas Lights Evening Walking Tour", "€60.00 per group", UPDATED, "g-lights", None, &[])),
+        ("/catalogue/tours/S-004.html".to_owned(), tour_page("S-004", "Tower of London and Thames River Cruise", "€50.00 per person", stale, "g-tower", Some(2), &[])),
+        ("/catalogue/tours/S-006.html".to_owned(), tour_page("S-006", "Borough Market Food Tasting Tour", "£35.00 per person", UPDATED, "g-borough", None, &[])),
+        ("/catalogue/tours/S-005.html".to_owned(), tour_page("S-005", "Christmas Lights Evening Walking Tour (small group)", "€30.00 per person", UPDATED, "g-lights", None, &[])),
+        // A page that fails validation: its price is not stated, so it is held.
+        ("/catalogue/tours/S-007.html".to_owned(), page("<h1>Christmas Lights Evening Walking Tour</h1><p class=\"price\">Price on request</p><p>Tour id <code>S-007</code> · last updated <time datetime=\"2026-12-12T10:45:00Z\">x</time></p>")),
+    ]
 }
 
 fn row<'a>(body: &'a Value, booking_ref: &str) -> &'a Value {
@@ -81,13 +106,13 @@ fn row<'a>(body: &'a Value, booking_ref: &str) -> &'a Value {
 async fn competitor_catalogue_capture_and_comparison() {
     let gw = spawn_gateway();
     let dir = tempfile::tempdir().unwrap();
-    let down = Arc::new(Mutex::new(false));
-    let catalogue_base = catalogue(down.clone()).await;
+    let served = Arc::new(Mutex::new(Some(pages())));
+    let catalogue_base = catalogue(served.clone()).await;
     let config = dir.path().join("competitor-sources.json");
     std::fs::write(
         &config,
         json!({
-            "sources": [{ "id": "london-catalogue", "data_url": format!("{catalogue_base}/data/catalogue.json"), "offer_host_suffixes": ["example.test"], "max_offers": 500 }],
+            "sources": [{ "id": "london-catalogue", "site_url": format!("{catalogue_base}/catalogue/"), "mode": "catalogue_listing", "displayed_price_is_final": true, "max_offers": 500 }],
             "product_mappings": [{ "platform": "tideline", "product_id": "T-05", "similarity_group": "g-borough", "kind": "comparable" }],
         })
         .to_string(),
@@ -111,20 +136,45 @@ async fn competitor_catalogue_capture_and_comparison() {
     let tour = api.ingest("c-tour", "reseller_tourism").await;
     assert_eq!(tour.status, 200, "{}", tour.text);
 
-    // Capture: one batch, public offers only, the portal untouched.
-    let cap = api.ingest("c-cap", "competitor_catalogue").await;
+    // A listing pull (the configured mode): the index and the listing page, nine pages' worth of
+    // prices for two scrapes; one card that states no price is held. One batch, public offers only.
+    let cap = api.post("/api/admin/ingest", "c-cap", json!({ "batch": "competitor_catalogue" })).await;
     assert_eq!(cap.status, 200, "{}", cap.text);
     assert_eq!(cap.body["imported"], json!({ "offers": 6 }));
-    assert_eq!(cap.body["sources"], json!([{ "source_id": "london-catalogue", "state": "captured", "offers": 6, "rejected": 1, "error": null }]));
+    assert_eq!(cap.body["sources"], json!([{ "source_id": "london-catalogue", "state": "captured", "mode": "catalogue_listing", "capture_id": null, "pages": 2, "offers": 6, "rejected": 1, "error": null }]));
+    let listing_snapshot = cap.body["snapshot"].as_str().unwrap().to_owned();
+    let bare = api.get(&format!("/api/competitors?snapshot={listing_snapshot}")).await;
+    let r = row(&bare.body, "BK-7001");
+    assert_eq!(r["offer"]["capture_mode"], "catalogue_listing");
+    assert_eq!(r["offer"]["page_url"].as_str().unwrap().ends_with("/catalogue/"), true, "{}", r["offer"]["page_url"]);
+    assert_eq!(r["offer"]["inclusions"], Value::Null, "a listing card shows no terms");
+    assert_eq!(api.post("/api/admin/ingest", "c-bad-mode", json!({ "batch": "competitor_catalogue", "mode": "everything" })).await.status, 400);
+
+    // A full pull: one crawl over every page under the prefix, merged by tour id with the tour
+    // page taking precedence; the terms arrive; the tour that states no price is held once (its card
+    // and its own page are one record).
+    let full = api.post("/api/admin/ingest", "c-cap-full", json!({ "batch": "competitor_catalogue", "mode": "catalogue_full" })).await;
+    assert_eq!(full.status, 200, "{}", full.text);
+    let src = &full.body["sources"][0];
+    assert_eq!((src["mode"].clone(), src["pages"].clone(), src["rejected"].clone()), (json!("catalogue_full"), json!(9), json!(1)), "{}", src);
+    assert_eq!((src["offers"].as_u64().unwrap(), src["capture_id"].as_str().unwrap().starts_with("simulated:")), (6, true));
     assert!(cap.body["captured_at"].is_null(), "a competitor capture is not a portal capture");
-    let comp = cap.body["snapshot"].as_str().unwrap().to_owned();
+    let comp = full.body["snapshot"].as_str().unwrap().to_owned();
     let h = srv.state.ledger.health();
     let portal_rev = h.latest("portal").unwrap();
     assert!(h.latest("competitor:london-catalogue").is_some_and(|r| r.state == HealthState::Fresh));
     assert_eq!(h.latest("reseller").unwrap().last_success_snapshot.as_deref(), Some(tour.body["snapshot"].as_str().unwrap()), "the reseller's batch is its own");
     assert!(srv.state.portal_fresh(), "a competitor capture neither freshens nor stales the portal");
     // Re-capturing imports nothing new and publishes a new snapshot.
-    let again = api.ingest("c-cap-2", "competitor_catalogue").await;
+    let again = api.post("/api/admin/ingest", "c-cap-2", json!({ "batch": "competitor_catalogue", "mode": "catalogue_full" })).await;
+    {
+        let (g1, _) = srv.state.graph(Some(&comp)).await.unwrap().unwrap();
+        let (g2, _) = srv.state.graph(Some(again.body["snapshot"].as_str().unwrap())).await.unwrap().unwrap();
+        let o1 = g1.all("Offer")[0];
+        let o2 = g2.all("Offer")[0];
+        let diffs: Vec<String> = o2.iter().filter(|(k, v)| o1.get(*k) != Some(v)).map(|(k, _)| k.clone()).collect();
+        panic!("n {} {}; changed props: {diffs:?}", g1.all("Offer").len(), g2.all("Offer").len());
+    }
     assert_eq!(again.status, 200, "{}", again.text);
     assert_eq!(again.body["imported"]["offers"], 0);
 
@@ -151,7 +201,9 @@ async fn competitor_catalogue_capture_and_comparison() {
     assert_eq!(r["offer"]["priced_from"], "slot:2026-12-13 18:30");
     assert_eq!(r["offer"]["public"], true);
     assert_eq!(r["offer"]["operator"], "Lantern Walks London");
-    assert_eq!(r["offer"]["source_url"], "https://lantern-walks-london.example.test/london/S-001");
+    assert_eq!(r["offer"]["source_url"].as_str().unwrap().ends_with("/catalogue/tours/S-001.html"), true);
+    assert_eq!((r["offer"]["capture_mode"].clone(), r["offer"]["page_url"].as_str().unwrap().ends_with("/catalogue/tours/S-001.html")), (json!("catalogue_full"), true));
+    assert_eq!(r["offer"]["similarity_group"], "g-lights");
     assert_eq!(r["offer"]["inclusions"], "Guide, Mulled wine");
     assert_eq!(r["offer"]["cancellation"], "Free cancellation up to 24 hours before the start.");
     assert_eq!(r["offer"]["fees_taxes"], "included");
@@ -199,7 +251,7 @@ async fn competitor_catalogue_capture_and_comparison() {
 
     // A failed competitor capture is that source's failure alone: 502, nothing published, the
     // portal still fresh, every comparison withheld with the later failure as the reason.
-    *down.lock().unwrap() = true;
+    *served.lock().unwrap() = None;
     let failed = api.ingest("c-cap-3", "competitor_catalogue").await;
     assert_eq!(failed.status, 502, "{}", failed.text);
     assert_eq!(srv.state.ledger.latest().unwrap().snapshot, again.body["snapshot"].as_str().unwrap(), "no snapshot was published");
@@ -213,9 +265,9 @@ async fn competitor_catalogue_capture_and_comparison() {
     assert_eq!(r["status"], "non_actionable");
     assert!(r["reasons"].as_array().unwrap().contains(&json!("offer:later_failure")), "{}", r["reasons"]);
     assert!(r["reasons"].as_array().unwrap().contains(&json!("reference:too_old")));
-    assert!(r["offer"]["source_url"].as_str().unwrap().starts_with("https://"), "the offer stays visible as last-observed evidence");
+    assert!(r["offer"]["source_url"].as_str().unwrap().ends_with("/catalogue/tours/S-001.html"), "the offer stays visible as last-observed evidence");
     // Recovery: a later successful capture clears the failure.
-    *down.lock().unwrap() = false;
+    *served.lock().unwrap() = Some(pages());
     clock.set(at("2026-12-12T11:11:00Z"));
     let site2 = portal(Arc::new(Mutex::new(Mode::Normal))).await;
     srv.state.set_capture_base(&site2);

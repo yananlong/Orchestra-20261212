@@ -275,6 +275,7 @@ fn render_bookings() -> String {
         ("order_ref", "Order"),
         ("booking_ref", "Booking"),
         ("booking_status", "Booking status"),
+        ("product", "Tour"),
         ("pickup_date", "Pickup date"),
         ("pickup_time", "Pickup time"),
         ("pickup_timezone", "Pickup timezone"),
@@ -294,6 +295,7 @@ fn render_bookings() -> String {
                     ("order_ref", b.order_ref.to_owned()),
                     ("booking_ref", b.booking_ref.to_owned()),
                     ("booking_status", b.booking_status.to_owned()),
+                    ("product", b.product.unwrap_or("unknown").to_owned()),
                     ("pickup_date", opt(b.pickup.map(|p| p.0))),
                     ("pickup_time", opt(b.pickup.map(|p| p.1))),
                     ("pickup_timezone", opt(b.pickup.map(|p| p.2))),
@@ -393,7 +395,7 @@ pub fn platform_rows(path: &str) -> Option<PlatformRows> {
             src::BOOKINGS
                 .iter()
                 .map(|b| {
-                    rec(json!({"platform": src::PLATFORM, "order_ref": b.order_ref, "booking_ref": b.booking_ref, "booking_status": b.booking_status,
+                    rec(json!({"platform": src::PLATFORM, "order_ref": b.order_ref, "booking_ref": b.booking_ref, "booking_status": b.booking_status, "product": b.product,
                         "pickup_date": b.pickup.map(|p| p.0), "pickup_time": b.pickup.map(|p| p.1), "pickup_timezone": b.pickup.map(|p| p.2),
                         "payment_ref": b.payment_ref, "received_cents": b.received_cents, "currency": src::CURRENCY, "paid_at": b.paid_at,
                         "updated_at": src::UPDATED_AT}))
@@ -475,7 +477,7 @@ mod tests {
         assert_eq!(o.matches("<tr data-ref=\"harbor:").count(), 13);
         assert!(o.contains("reference-offers") && o.contains("T-Paris"));
         let b = render("/merchant/bookings").unwrap();
-        assert!(b.contains("2026-12-15") && b.contains("09:00") && b.contains("Europe/Paris"));
+        assert!(b.contains("2026-12-15") && b.contains("09:00") && b.contains("Europe/London"));
     }
 
     #[test]

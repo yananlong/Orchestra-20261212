@@ -75,6 +75,8 @@ export interface OrderDetail extends OrderSummary {
   evidence?: Evidence[];
   /** Pickup claims with values; the contract lists only claim IDs, see NOTES.md. */
   claims?: Claim[];
+  /** The tour the booking is for, as the portal names it. Present on newer servers. */
+  product?: { title: string; source: string } | null;
   /** Cost allocations from approved invoices (G1). */
   line_allocations?: LineAllocation[];
   /** Fixed v1 attribution note. */
@@ -129,6 +131,16 @@ export interface Claim {
   asserted_by?: string | null;
   /** Where in the source the claim was found. Present on newer servers. */
   locator?: string | null;
+  /** Claims from a client call: when on the call the value was said (ISO time). */
+  stated_at?: string | null;
+  /** What the claim does not state, or why it is marked. */
+  note?: string | null;
+  /** Set when the client's value is not what the agent read back. */
+  marker?: string | null;
+  /** `booking` when the booking's own timezone was used for a time, else `default`. */
+  timezone_source?: string | null;
+  /** Source labels of the other claims that agree with this one on every part it states. */
+  agrees_with?: string[];
 }
 
 export type CaseKind =
@@ -380,7 +392,19 @@ export type BatchKind =
   | 'late_invoice'
   | 'grouped_invoice'
   | 'supplier_clarification'
-  | 'refresh';
+  | 'refresh'
+  | 'competitor_catalogue';
+export type CaptureMode = 'catalogue_full' | 'catalogue_listing';
+export interface IngestSource {
+  source_id: string;
+  state: 'captured' | 'failed' | string;
+  mode?: CaptureMode | string;
+  capture_id?: string | null;
+  pages?: number;
+  offers?: number;
+  rejected?: number;
+  error?: string | null;
+}
 export interface IngestResponse {
   batch_id: string;
   snapshot: string;
@@ -388,6 +412,84 @@ export interface IngestResponse {
   captured_at: string | null;
   imported: Record<string, number>;
   new_review_cases: number;
+  sources?: IngestSource[];
+}
+
+/** One competitor offer as `GET /api/competitors` shows it (public external information). */
+export interface CompetitorOfferView {
+  source_id: string;
+  public: boolean;
+  role: string;
+  operator: string | null;
+  title: string;
+  source_url: string;
+  page_url?: string | null;
+  offer_ref: string;
+  price_amount: string;
+  raw_price_text: string;
+  currency: string;
+  price_basis: string;
+  priced_from: string;
+  compared_basis: string;
+  fees_taxes: string;
+  all_in_cents: number;
+  inclusions: string | null;
+  duration_hours: number | null;
+  duration_text: string | null;
+  pickup: string | null;
+  cancellation: string | null;
+  availability: string | null;
+  similarity_group: string | null;
+  capture_provider: string;
+  capture_mode?: string | null;
+  capture_id?: string | null;
+  observed_on?: string[] | null;
+  source_updated_at: string | null;
+  acquired_lower: string | null;
+  acquired_upper: string | null;
+}
+
+export interface CompetitorComparison {
+  booking: {
+    booking_key: string;
+    booking_ref: string;
+    platform: string;
+    booking_status: string | null;
+    product: { product_id: string; title: string | null; state: string };
+    party_size: number | null;
+    party_size_state: string;
+    pickup: { date: string | null; time: string | null; state: string };
+    evidence_ids: string[];
+  };
+  our_price: {
+    amount_cents: number | null;
+    currency: string | null;
+    basis: string;
+    source_updated_at: string | null;
+    acquired_upper: string | null;
+  } | null;
+  match: { kind: 'exact' | 'comparable' | string; basis: string | null; mapping_source: string; candidates: number; refused: Record<string, number> } | null;
+  offer: CompetitorOfferView | null;
+  price_difference_cents: number | null;
+  price_difference_basis: string;
+  verdict: 'exact_cheaper' | 'comparable_cheaper' | 'not_cheaper' | 'not_comparable' | 'withheld' | string;
+  status: 'actionable' | 'non_actionable' | string;
+  reasons: string[];
+  eligibility: { eligible: boolean; reference_age_s: number | null; offer_age_s: number | null; skew_s: number | null } | null;
+}
+export interface CompetitorSourceHealth {
+  source_id: string;
+  state: string;
+  [k: string]: unknown;
+}
+export interface CompetitorList extends Envelope {
+  comparisons: CompetitorComparison[];
+  competitor_sources: CompetitorSourceHealth[];
+  policy_version: string;
+  policy: { max_age_s: number; max_skew_s: number };
+  evaluated_at: string;
+  evaluation_time_basis: string;
+  reason: string | null;
 }
 
 export interface Health {
@@ -428,8 +530,20 @@ export interface AgentRunChanges {
   new_claims: number;
   new_cases: number;
   new_orders: number;
+  offers_new?: number;
+  offers_updated?: number;
+  price_changes?: number;
+  seats_changes?: number;
 }
 export interface AgentRun {
+  /** Backend run record fields. */
+  agent?: string | null;
+  trigger?: string | null;
+  summary?: string | null;
+  mode?: string | null;
+  baseline?: boolean | null;
+  credits_estimated?: number | null;
+  credits_spent?: number | null;
   /** Present on entries of the run log. */
   agent_id?: string | null;
   agent_name?: string | null;

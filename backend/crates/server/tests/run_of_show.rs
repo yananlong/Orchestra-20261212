@@ -168,14 +168,14 @@ async fn run_of_show() {
     let pk = api.get("/api/reviews/pickup-4471").await;
     let rev = pk.body["case"]["dependency_revision"].as_str().unwrap().to_owned();
     let cev: Vec<String> = pk.body["claims"].as_array().unwrap().iter().flat_map(|c| ids(&c["evidence_ids"])).collect();
-    let body = |rev: &str, cited: &[String]| json!({"kind": "pickup_resolution", "approved_value": {"date": "2026-12-15", "time": "09:30", "timezone": "Europe/Paris"}, "evidence_ids": cited, "rationale": "Reviewed both claims and accepted the supplier time.", "dependency_revision": rev});
+    let body = |rev: &str, cited: &[String]| json!({"kind": "pickup_resolution", "approved_value": {"date": "2026-12-15", "time": "09:30", "timezone": "Europe/London"}, "evidence_ids": cited, "rationale": "Reviewed both claims and accepted the supplier time.", "dependency_revision": rev});
     // Both claims must be cited.
     assert_eq!(api.post("/api/reviews/pickup-4471/decision", "k-p0", body(&rev, &cev[..1])).await.status, 400);
     let dec = api.post("/api/reviews/pickup-4471/decision", "k-p1", body(&rev, &cev)).await;
     assert_eq!(dec.status, 200, "{}", dec.text);
-    assert_eq!(dec.body["approved_value"], json!({"date": "2026-12-15", "time": "09:30", "timezone": "Europe/Paris"}));
+    assert_eq!(dec.body["approved_value"], json!({"date": "2026-12-15", "time": "09:30", "timezone": "Europe/London"}));
     let v = api.voice_booking("4471", CODE).await;
-    assert_eq!(v.body["pickup"], json!({"state": "verified", "date": "2026-12-15", "time": "09:30", "timezone": "Europe/Paris"}));
+    assert_eq!(v.body["pickup"], json!({"state": "verified", "date": "2026-12-15", "time": "09:30", "timezone": "Europe/London"}));
     // Unrelated change: the link and the I1 dispute are untouched.
     assert_eq!(api.send("GET", &path, None, None, None, false).await.status, 200);
     assert_eq!(api.get("/api/reviews/invoice-I1").await.body["case"]["state"], "open");
