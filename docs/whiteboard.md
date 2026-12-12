@@ -15,6 +15,10 @@ flowchart LR
     B --> FC
     S --> FC
     FC --> V["Validate against captured HTML"]
+    M["Configured public competitor platforms"] --> FMC["Live Firecrawl crawl or scrape"]
+    FMC --> MV["Offer observations and candidate matches"]
+    MV --> G
+    MV --> Q
     W["Synthetic chats"] --> N["Record claims and match candidates"]
     P["Synthetic supplier documents"] --> N
     V --> N
@@ -45,6 +49,7 @@ sequenceDiagram
     participant Portal as Synthetic HTML
     participant DB as TuringDB
     participant Voice as PolyAI customer browser call
+    participant Markets as Configured public competitor platforms
     Operator->>App: Capture baseline
     App->>FC: Fresh extraction
     FC->>Portal: Read three HTML pages
@@ -73,9 +78,35 @@ sequenceDiagram
         Operator->>App: Import held-out grouped invoice G1
         App->>DB: Record rule application and ambiguous candidate
         App-->>Operator: Show 2 vehicles and 4 travelers; request identity review
+        Operator->>App: Request configured multi-platform capture
+        App->>FC: Crawl or scrape selected public sources
+        FC->>Markets: Fetch offers
+        Markets-->>FC: Public pages if accessible
+        FC-->>App: Observations with source and time
+        App->>DB: Publish offers and scoped candidate matches
+        App-->>Operator: Compare terms; review opportunity
     else Capture failed
         App-->>Operator: Hold batch and show last good capture
     end
 ```
 
 The [fixture book](demo-and-delivery.md#fixture-book) explains the two €300 amounts, the separate 09:00/09:30 conflict and the later grouped-bill allocation. Approval of pickup or a query draft does not resolve the cost dispute. Only the customer's balance and eligible booking facts reach voice.
+
+## Production streaming target
+
+```mermaid
+flowchart LR
+    Sources["Source observations · periodic pages and other events"] --> Log["Durable event log and evidence pointers"]
+    Log --> Normal["Idempotent normalization and deduplication"]
+    Normal --> Match["Indexed product matching and scoped reconciliation"]
+    Normal --> Quarantine["Schema or identity review"]
+    Match --> Batch["Bounded graph microbatches"]
+    Batch --> History["Published TuringDB history · offsets and markers"]
+    History --> Read["Versioned read models"]
+    Read --> Desk["Review and commercial opportunities"]
+    Read --> Voice["Verified voice facts"]
+    Log --> Health["Backpressure, lag and replay"]
+    Batch --> Health
+```
+
+This is an unmeasured production target, not the five-hour demo runtime. Firecrawl's periodic capture delay is separate from internal processing latency. Customer reads and operator approvals retain capacity during crawler bursts.

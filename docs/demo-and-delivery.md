@@ -1,10 +1,10 @@
 # Demo and delivery
 
-**Enterprise demo.** A merchant's portal has no data API. Pecunia reconciles portal pages, chats and supplier documents in a review queue, preserves decisions and reusable company knowledge in TuringDB, and serves a narrower set of verified facts to a voice agent. All examples are synthetic; all checks below are proposed and unrun.
+**Enterprise demo.** A merchant's portal has no data API. Pecunia reconciles portal pages, chats and supplier documents in a review queue, preserves decisions and reusable company knowledge in TuringDB, and serves a narrower set of verified facts to a voice agent. Operational examples are synthetic; selected competitor pages are intended to be public external sources. All checks below are proposed and unrun.
 
 ## Fixture book
 
-The portal renderer owns the first table. The graph acquires portal facts only through live Firecrawl, never by reading the renderer's fixture. Use platform `harbor`, matching order and booking references, one receipt per positive payment and EUR cents. Five orders, three customer aliases, two suppliers and four sales-agent aliases remain the baseline. Evaluate settlement due state on **2026-12-12**; expected settlement dates are date-only, not timestamps.
+The portal renderer owns the first table. The graph acquires portal facts, including the separate synthetic reference offer, only through live Firecrawl, never by reading the renderer's fixture. Use platform `harbor`, matching order and booking references, one receipt per positive payment and EUR cents. Five orders, three customer aliases, two suppliers and four sales-agent aliases remain the baseline. Evaluate settlement due state on **2026-12-12**; expected settlement dates are date-only, not timestamps.
 
 | Booking | Customer | Status | Total | Received | Receipt | Due | Expected fee | Settlement source status | Expected date | Actual fee | Net settlement |
 | --- | --- | --- | ---: | ---: | --- | ---: | ---: | --- | --- | ---: | ---: |
@@ -93,6 +93,20 @@ Check quantity × unit price for each line, line totals against the document tot
 
 **Source and authority.** The portal has three independently displayed page observations; chats and supplier-document imports have their own source time, observation, access/backlog and error fields. Simulate an old, date-only supplier document and a failed chat refresh: the operator sees their affected sources and unresolved work. Do not claim a fresh portal makes supplier records current. Treat a forwarded copy and its original as one lineage, not independent corroboration. A date-only message cannot win a last-before-payment comparison. Keep account-to-human mapping unknown when unsupported; source role claims do not establish staff identity.
 
+## Competitive comparison fixture
+
+This **entire table is synthetic**, including the platform labels and offers. It tests normalization and review; it is not a live observation or an assertion about any real platform. The merchant portal's orders page separately displays synthetic reference offer `T-Paris`: a four-hour private Paris city tour, central pickup included, four travelers on 2026-12-15, EUR 120000 per group including mandatory fees and taxes, same stated itinerary, full refund until 2026-12-13 12:00 Europe/Paris, source-reported availability “available”. It is a hypothetical offer benchmark, not proof of real inventory or a new charge to booking 4471. The reference offer is captured through Firecrawl's portal HTML path.
+
+| Anonymous platform | Synthetic observation for the same requested date and party | Mapping / review result |
+| --- | --- | --- |
+| MarketplaceA | Same stated itinerary, private four-hour tour, capacity four, central pickup, same cancellation and tax/fee terms; EUR 112000 per group all-in, “available”. An earlier synthetic observation was 118000. | Reviewer approves exact variant mapping. Comparable all-in price is 112000; −8000 vs the synthetic reference, and −6000 vs its own earlier observation. Create a commercial opportunity case with both captured versions. |
+| ResellerB | Similar route with a different stop and 24-hour cancellation, private four-hour tour, capacity four and central pickup; EUR 27000 per person plus 4000 mandatory per booking, taxes included, “limited”. | Reviewer labels comparable, not exact. For four: 4 × 27000 + 4000 = 112000. Show changed route and cancellation beside the amount; do not claim an exact-cheaper result. |
+| TravelPlatformC | “From EUR 25000 per person”; fees, date, capacity and availability unknown. | Candidate remains unmatched or incomplete. Show the advertised amount with missing terms; no all-in total or exact-cheaper ranking. |
+
+Represent the offers as distinct source observations under their platform and a canonical product candidate. The reviewer approves mappings per variant; explicit separate promotion is required before a mapping becomes reusable company knowledge. A later material change to MarketplaceA's offer or mapping makes a dependent recommendation stale, but does not invalidate pickup, supplier draft or test link. Duplicate deliveries and rapid changes to the same offer coalesce into one prioritized opportunity while preserving source versions. The response is an internal human-reviewed recommendation; no automatic price change occurs.
+
+For the **separate live gate**, select and configure at least two authorized public external platform sources and a relevant tour before the demonstration. Capture them with Firecrawl, retain actual source URLs/timestamps and present only values and matches supported by the returned pages. If sources, access, matching details or provider entitlement are unavailable, label the gate incomplete; the synthetic table cannot stand in for live market evidence. The selected live sources need not match the synthetic numeric examples.
+
 ## Run of show
 
 The confirmed live gate is a PolyAI browser customer-support conversation. [PolyAI describes browser calling over WebRTC](https://poly.ai/all-channels); the team's account entitlement must be checked at kickoff. A supplier clarification plus brief customer recheck, supplier-only or customer-only role-play is an **unresolved optional extension**, not an outbound call commitment. The customer-support call remains guaranteed. No dialable number or SMS is required.
@@ -102,7 +116,8 @@ The confirmed live gate is a PolyAI browser customer-support conversation. [Poly
 3. **Call safely.** Refresh live first if stale. In a live browser customer call, verify 4471; answer confirmed status and €300 balance, and say pickup is unconfirmed if asked. Request the no-money test link and show its operator event. No supplier cost, unreviewed time or claim of delivery reaches the caller.
 4. **Resolve pickup separately.** The reviewer sees both claims and approves 09:30 for this booking with rationale and citations. Show the new version; I1 remains disputed and commission held. A new relevant pickup claim would stale this decision. Customer recheck may be shown if time and the optional mode are chosen.
 5. **Show company memory and complications.** Review M1, separately approve its scoped rule, then import held-out G1. Show application of the exact rule version and the unmatched `S-73` candidates. Inspect the prepared manual query, import the staged synthetic clarification, review the mapping and allocation, and show the €850 bill conserved. Inspect the duplicate/add-on review and per-source health if time allows. Preserve before/after history.
-6. **Show the boundary.** Try the wrong verification code. If a provider fails, name it; label any substitute “Previously captured” or “Recorded demo” and mark the corresponding live gate incomplete.
+6. **Compare competitors.** Run the anonymous synthetic comparison fixture. Capture at least two configured public competitor sources live, if selected and accessible; show actual observations, reviewed match and terms, or mark the live gate incomplete. The comparison is an opportunity for human review, not an automatic repricing.
+7. **Show the boundary.** Try the wrong verification code. If a provider fails, name it; label any substitute “Previously captured” or “Recorded demo” and mark the corresponding live gate incomplete.
 
 ## Delivery plan
 
@@ -110,13 +125,13 @@ Treat five hours as a planning window, not a guarantee that every screen is comp
 
 | Minutes | Work | Exit check |
 | --- | --- | --- |
-| 0–20 | A checks hosting, B tests embedded Change/history, C proves browser call access, D proves live scrape. Verify account access and event rules. | Pick Modal or local tunnel; identify unavailable integrations. |
+| 0–20 | A checks hosting, B tests embedded Change/history, C proves browser call access, D proves portal and configured public competitor scrapes. Verify account access and event rules. | Pick Modal or local tunnel; identify unavailable integrations. |
 | 20–130 | A builds contracts, evidence and scoped decisions; B implements graph, finance and bounded memory rule; C configures restricted voice; D builds portal, parsing and review screens. | Each owner exercises synthetic fixtures against their contract. |
-| 130–190 | Connect baseline, invoice draft, pickup conflict, scoped rule and live customer call; add grouped and classification reviews. | Record failures against the gates; use compact tables and one reusable review template. |
+| 130–190 | Connect baseline, invoice draft, pickup conflict, scoped rule, live customer call and multi-platform competitor capture; add grouped and classification reviews. | Record failures against the gates; use compact tables and one reusable review template. |
 | 190–260 | Fix failures, exercise complications and stale dependencies, restart/replay, freeze and rehearse. | Core evidence and limitations ready; prepare a labelled backup recording if permitted. |
 | 260–300 | Submit according to confirmed rules and allow retries. | Verify submission receipt before cutoff. |
 
-For three builders combine A and B; D owns rendering and parsing, C owns voice and integration checks. For two, pair A with B and C with D. Prioritize live capture, review/draft, pickup safety, scoped memory and live customer call. Richer presentation and optional voice role-play may be cut; incomplete acceptance gates must be disclosed rather than represented as passed. Defer scheduling, OCR, automatic outbound messaging, telephony and external live accounts.
+For three builders combine A and B; D owns rendering and parsing, C owns voice and integration checks. For two, pair A with B and C with D. Prioritize live portal and competitor capture, review/draft, pickup safety, scoped memory and live customer call. Richer presentation and optional voice role-play may be cut; incomplete acceptance gates must be disclosed rather than represented as passed. Defer scheduling, OCR, automatic outbound messaging, telephony and external live accounts.
 
 ## Acceptance gates
 
@@ -124,6 +139,8 @@ The table ties each complication to a fixture, required behavior and proposed ev
 
 | Gate / complication | Fixture and exercise | Passing evidence |
 | --- | --- | --- |
+| Competitor comparison | Compare anonymous synthetic MarketplaceA, ResellerB and TravelPlatformC, then capture at least two configured public platforms live. | Synthetic all-in arithmetic and exact/similar/missing-term classifications hold; live observations cite actual sources and times or the live gate is incomplete. No automatic repricing. |
+| Streaming target | Replay synthetic 100/1,000/10,000 events per second, burst, duplicate, skew and out-of-order profiles against a candidate production system. | Report measured end-to-end acquisition and post-receipt lag separately, capacity and recovery. No loss, stale overwrite, alert storm, voice starvation or read model ahead of published graph. No result is claimed here. |
 | HTML path and source health | Alter one source amount before capture; block Firecrawl; simulate a failed chat refresh and old supplier document. | Changed HTML reaches graph only through Firecrawl; blocked capture publishes nothing. Per-source timestamps, failures and backlog remain visible; no direct portal fixture-to-graph path. |
 | Live graph and history | Capture portal, chats and procurement, then perform decisions and re-read A/B. | Five orders, five bookings, four receipts, five POs, one baseline invoice and six chat messages in TuringDB, with locators; later hashes preserve original claims and historical approvals. |
 | Financial mismatch and draft | Import I1, edit/approve its prepared query, compare A/B. | +€40 cost, −€40 projected margin, €300 balance both times, unknown actual settlement, €30 held commission; draft ready for manual sending, no send and no resolved dispute. |

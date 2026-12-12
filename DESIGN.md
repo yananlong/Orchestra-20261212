@@ -96,6 +96,7 @@ The reference patterns are the top bar, freshness label, checking cards, action 
 | Evidence and draft | Place cited evidence beside an editable draft, with human approval on the same screen. Label an approved draft “Ready for manual sending”; show a stale state when relevant evidence changes. |
 | Case decision | Keep conflicting claims and the scoped human decision together. A pickup decision and a cost dispute have separate states. |
 | Company memory | Show the evidence, scope and approval for a proposed rule, and make promotion from a case an explicit action. |
+| Competitor offer | Show source, observation time, match confidence and a side-by-side comparison of date, capacity, inclusions, price and availability. Offer a human review action; never imply automatic repricing. |
 | Evidence disclosure | Start with channel, time and reference. Expand to a sanitized fact and source locator. Preserve focus on collapse. |
 | History comparison | Align earlier, later and signed change by measure. Label the time of each observation. |
 | Source portal | Give the merchant a plain text masthead and compact document tables. Omit Pecunia navigation, checks and agent controls. |

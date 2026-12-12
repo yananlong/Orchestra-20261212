@@ -8,7 +8,7 @@ Proposed screen briefs for the [Pecunia visual system](../DESIGN.md). The operat
 
 | Page | What the reader can check |
 | --- | --- |
-| `/merchant/orders` | Order reference, customer alias, total and expected fee |
+| `/merchant/orders` | Order reference, customer alias, total and expected fee; separate synthetic reference offer and terms |
 | `/merchant/bookings` | Booking status, pickup claim, receipt, time and amount received |
 | `/merchant/settlements` | Source status, expected date and pending 4471 contrasted with settled 4472 |
 
@@ -26,6 +26,7 @@ Pickup · booking 4471          09:00 / 09:30    Unconfirmed        Review →
 Unit meaning · S1 shuttle      2 units / 4 travelers               Review →
 Source health                  Chat refresh failed · 1 backlog     Inspect →
 Settlement                     4473 overdue; 4471 not due           Inspect →
+Commercial opportunity         Offer changed · compare terms         Review →
 
 Sources   Orders: fresh 10:58   Bookings: fresh 10:58   Settlements: fresh 10:58
           Chats: failed · last success 10:40   Supplier documents: observed 11:00
@@ -36,11 +37,28 @@ Orders    Find by order or booking [          ]
 Latest voice activity         No voice request yet
 ```
 
-Show issue-level rows: one order can have separate pickup and invoice cases. After G1 import, add an ambiguous `S-73` identity/allocation row with candidates and a query draft. Add duplicate-versus-bundle review and unlinked-evidence rows when present. Order by an understandable severity/age policy; keep normal pending-not-due work distinct from overdue. “No discrepancies in captured evidence” is appropriate only when the cases are clear; it does not claim complete upstream knowledge.
+Show issue-level rows: one order can have separate pickup and invoice cases. Commercial opportunities are separate from operational contradictions; coalesce repeated updates for one offer while retaining history. After G1 import, add an ambiguous `S-73` identity/allocation row with candidates and a query draft. Add duplicate-versus-bundle review and unlinked-evidence rows when present. Order by an understandable severity/age policy; keep normal pending-not-due work distinct from overdue. “No discrepancies in captured evidence” is appropriate only when the cases are clear; it does not claim complete upstream knowledge.
 
 Each source entry opens last attempt, last success, source time and precision, observation, access/login state, backlog and sanitized error, with unknowns labelled. Portal freshness is not the freshness of imported supplier or chat evidence. An initial empty ledger offers “Capture merchant pages”; a failed refresh names the source and retains the last good data. Local filtering retains the query, scroll and selected snapshot. A real order link opens detail.
 
 Show confirmed backend voice events separately: “No voice request yet”, “Booking checked”, “Check unavailable” or “Test link created”. A call that never reaches the backend produces no dashboard event. Never display the verification code.
+
+## Compare competitor offers
+
+**Operate · `/competitors?product=T-Paris`.** Present each platform's observed offer beside the synthetic reference offer and its source time. This wireframe uses the synthetic fixture only; live sources and actual prices are pending.
+
+```text
+Commercial opportunities · Synthetic comparison fixture
+Reference · 4 travelers · 15 Dec · 4h private · EUR 1,200 all-in
+MarketplaceA    EUR 1,120 all-in     Exact variant reviewed   [Evidence]
+                Previous EUR 1,180 → EUR 1,120                Review →
+ResellerB       EUR 1,120 all-in     Similar route, different cancellation
+TravelPlatformC From EUR 250/person  Date, fees and capacity unknown
+```
+
+Open a row to compare date, party, rate basis, currency, fees/taxes, duration, capacity, pickup, itinerary/inclusions, cancellation and source-reported availability. Show raw wording, normalized arithmetic, source links, observation time and match decision/version. Do not call a similar or incomplete offer exactly cheaper, or present a source's availability as guaranteed. A failed source shows last good observation and a failure, not a fresh quote. Competitor observations are public external data when actually fetched; label fixture data separately.
+
+A price, availability or terms change opens a commercial opportunity case, visually distinct from an operational contradiction. Group repeated updates for the same offer into one review item while retaining the individual observations. Let the operator accept or reject product matches and inspect an editable internal recommendation. A case decision is not automatically a reusable mapping: provide a separate proposal and approval with platform, product/variant scope, dates and evidence. A relevant new offer or term marks its recommendation stale; unrelated bookings and financial cases remain current. No price is changed automatically.
 
 ## Review an invoice and draft
 
@@ -108,7 +126,8 @@ After an affirmative request, call the [link endpoint](api-contract.md#test-paym
 | --- | --- |
 | Empty ledger or no search match | Offer first capture for an empty ledger; retain the failed search and offer “Clear filter”. |
 | Loading | Keep current snapshot visible, disable duplicate submission and announce progress. |
-| Failed scrape or invalid extraction | Show affected source, last good capture and retry; mark portal stale, keep prior values and never invent zeros. |
+| Failed scrape or invalid extraction | Show affected source, last good capture and retry; mark the affected source stale, keep prior values and never invent zeros. A failed portal refresh stales the portal. |
+| Competitor terms incomplete or incompatible | Show raw observation and missing or different terms; suppress exact-cheaper verdict and request review. |
 | Stale portal | Keep review available; withhold voice answers and new links and offer a live refresh. Other source health remains independently visible. |
 | Stale draft or decision | Show the newly relevant evidence and require fresh approval. Unrelated graph changes do not block the action. |
 | Historical or comparison view | Identify selected hashes and mark read-only. Hide write and current call actions. Unknown hashes produce an error. |

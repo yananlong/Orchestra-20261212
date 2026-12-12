@@ -1,6 +1,6 @@
 # Pecunia API contract
 
-Proposed HTTP contract for the demo. These are Pecunia's downstream routes. The merchant publishes [three HTML pages](architecture.md#capture-contract) and offers no data API. No route accepts a source URL, arbitrary Cypher, executable rule or free-form agent instruction.
+Proposed HTTP contract for the demo. These are Pecunia's downstream routes. The merchant publishes [three HTML pages](architecture.md#capture-contract) and offers no data API. Public competitor sources are configured separately by source ID. No route accepts a source URL, arbitrary Cypher, executable rule or free-form agent instruction.
 
 ## Conventions
 
@@ -11,6 +11,7 @@ Use HTTPS, JSON, UTF-8, UTC RFC 3339 timestamps and integer EUR cents. Preserve 
 | `GET /health` | Public | 200 when storage and graph are ready |
 | `POST /api/admin/ingest` | Operator | 200 with published batch |
 | `GET /api/reviews` | Operator | 200 with actionable cases and source health |
+| `GET /api/competitors` | Operator | 200 with offer observations and comparison context |
 | `GET /api/reviews/{id}` | Operator | 200 with claims, evidence, dependencies and draft/decision state |
 | `PUT /api/reviews/{id}/draft` | Operator | 200 with saved editable draft, pending review |
 | `POST /api/reviews/{id}/draft/approve` | Operator | 200 with draft ready for manual sending |
@@ -35,9 +36,11 @@ All protected responses use `Cache-Control: no-store`. Refuse unknown fields. Us
 | --- | --- |
 | `{"batch":"baseline"}` | Scrape all portal pages live; import bundled chats, agreed POs, the settled order's invoice and the separate unit-meaning case evidence. |
 | `{"batch":"late_invoice"}` | Add I1 to the matched 4471 PO, create its mismatch case and prepare the draft. Preserve portal observation time. |
-| `{"batch":"grouped_invoice"}` | Import held-out synthetic G1 with its two lines after rule approval; apply the in-scope rule, leave the ambiguous line unallocated and queue candidate review plus an editable clarification draft. |
+| `{"batch":"grouped_invoice"}` | Import held-out synthetic G1 with its two lines after rule approval; apply the uniquely applicable in-scope rule, leave the ambiguous line unallocated and queue candidate review plus an editable clarification draft. |
 | `{"batch":"supplier_clarification"}` | Import the bundled synthetic response for G1 as a new observation; it is evidence for human review, not an automated outbound contact or decision. |
 | `{"batch":"refresh"}` | Recapture all portal pages live and retain other documents and decisions. |
+| `{"batch":"competitor_fixture"}` | Import the clearly labelled anonymous synthetic competitor observations for normalization and mapping tests; this is not a live external capture. |
+| `{"batch":"competitor_refresh","source_ids":["MarketplaceA","ResellerB"]}` | Capture configured public competitor listings through Firecrawl; source IDs select server-side allowlisted sources, never arbitrary URLs. Publish successful observations with per-source results. |
 
 ```json
 {
@@ -50,7 +53,7 @@ All protected responses use `Cache-Control: no-store`. Refuse unknown fields. Us
 }
 ```
 
-Counts are new distinct business records. An identical key/body returns the original result; unchanged recapture under a new key may publish fresh capture metadata without duplicating records. Missing prerequisites, conflicting keys or concurrent ingestion return 409. Unsuccessful capture publishes no hash. Retry a timeout with the same key.
+Counts are new distinct business records. An identical key/body returns the original result; unchanged recapture under a new key may publish fresh capture metadata without duplicating records. Missing prerequisites, conflicting keys or concurrent ingestion return 409. An unsuccessful portal capture publishes no hash. For competitor capture, a failed source produces a visible source failure and no invented offer; independently successful source observations may be published with per-source status. Retry a timeout with the same key.
 
 ## Review, source health and decisions
 
@@ -76,9 +79,15 @@ For every action, the dependency revision fingerprints the relevant claims and t
 
 ## Company memory
 
-`POST /api/memory/proposals` accepts a case decision ID, supporting evidence, proposed supplier/product/date scope and one supported rule kind: `source_unit_meaning` with exact source label `unit` and meaning `vehicle`. The proposal is not active. `POST /api/memory/proposals/{id}/approve` explicitly promotes it, with reviewed proposal version and current dependency revision. Record approver, time, evidence, scope and a new immutable rule version. No arbitrary DSL or model-authored executable rule is accepted.
+`POST /api/memory/proposals` accepts a case decision ID, supporting evidence, proposed scope and one of two bounded rule kinds: `source_unit_meaning` with supplier/product/date scope, source label `unit` and meaning `vehicle`; or `product_offer_mapping` with platform, source product ID, canonical product, exact/comparable match, reviewed variant fingerprint and effective dates. The proposal is not active. `POST /api/memory/proposals/{id}/approve` explicitly promotes it, with reviewed proposal version and current dependency revision. Record approver, time, evidence, scope and a new immutable rule version. No arbitrary DSL or model-authored executable rule is accepted.
 
-On a later in-scope line the application may normalize that field using the approved version; it records the rule version and both rule and input evidence. This does not establish traveler count, price, identity, payment or correctness of the charge. No approved in-scope rule means the meaning remains unknown and enters review. Multiple overlapping applicable approved rules also enter review rather than selecting an arbitrary version. A corrected case is not automatically a rule, and historical reads never apply an approval that did not yet exist.
+On a later in-scope line the application may normalize that field using the approved unit rule version; it records the rule version and both rule and input evidence. This does not establish traveler count, price, identity, payment or correctness of the charge. No approved in-scope rule means the meaning remains unknown and enters review. Multiple overlapping applicable approved rules also enter review rather than selecting an arbitrary version. A product mapping application likewise records the exact rule version and source evidence and is invalidated for review if its variant or scoped terms change. A corrected case is not automatically a rule, and historical reads never apply an approval that did not yet exist.
+
+## Competitor comparison
+
+`GET /api/competitors?product_id=<canonical-id>` returns each latest offer observation's platform/source ID, evidence locator, observed/source time and precision, source freshness and access state, match state (`proposed`, `exact`, `comparable`, `unmatched`), canonical product and reviewed mapping version if any. Include raw price/currency/basis, party, date, capacity, duration, pickup, mandatory fees/taxes, inclusions, cancellation and source-reported availability. Missing values are null. Separately include a normalized total and signed delta only when documented arithmetic is valid; an `exact_cheaper` verdict requires a reviewed exact variant and comparable terms. Otherwise return a reason instead of a definitive rank. The synthetic fixture is specified in the [demo](demo-and-delivery.md#competitive-comparison-fixture); actual external results are never fabricated.
+
+An operator uses the case-decision route to accept or reject a candidate match, with citations, scope, actor and dependency revision. Product mapping reuse requires a separate `product_offer_mapping` proposal and approval. Price, availability or terms changes can create a commercial opportunity case, distinct from an operational contradiction. Coalesce repeated changes to the same offer and expose the latest observed version plus history. A new observation or material variant/term change invalidates only the associated match or recommendation as its dependency set requires. Comparison events and an optional editable internal recommendation do not change merchant pricing; no external repricing route is in scope. Historical queries show the offer and mapping version known at that hash.
 
 ## Order reads
 
