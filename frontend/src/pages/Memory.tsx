@@ -27,7 +27,7 @@ export function MemoryPage() {
   const [supplier, setSupplier] = useState('S1');
   const [product, setProduct] = useState('shuttle');
   const [from, setFrom] = useState('2026-12-05');
-  const [evidence, setEvidence] = useState('M1-L, M1-N');
+  const [evidence, setEvidence] = useState(params.get('evidence')?.split(',').join(', ') ?? '');
   const [proposal, setProposal] = useState<MemoryProposal | null>(null);
   const [versions, setVersions] = useState<RuleVersion[]>([]);
 

@@ -1,0 +1,280 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { expect, test, type Page, type BrowserContext } from '@playwright/test';
+import { BASE, check, pressButton, shot, signIn, tabTo, typeInto, typeSegments, voice } from './helpers';
+
+test.describe.configure({ mode: 'serial' });
+
+let ctx: BrowserContext;
+let page: Page;
+const snap: Record<string, string> = {};
+
+test.beforeAll(async ({ browser }) => {
+  ctx = await browser.newContext({ baseURL: BASE(), locale: 'en-GB', viewport: { width: 1280, height: 800 } });
+  page = await ctx.newPage();
+});
+test.afterAll(async () => { await ctx.close(); });
+
+async function ingest(name: string, button: string): Promise<string> {
+  await page.goto('/ingest');
+  await page.getByRole('button', { name: button, exact: true }).click();
+  const box = page.locator('.note-ok').filter({ hasText: 'published' });
+  await expect(box).toBeVisible({ timeout: 60_000 });
+  const text = (await box.innerText()) ?? '';
+  const m = /Snapshot ([0-9a-f]+)/.exec(text);
+  expect(m, text).not.toBeNull();
+  snap[name] = m![1];
+  mkdirSync('artifacts', { recursive: true });
+  writeFileSync('artifacts/snapshots.json', JSON.stringify(snap));
+  return snap[name];
+}
+
+test('sign in rejects a wrong key then accepts the operator key', async () => {
+  await signIn(page, 'wrong-key');
+  await expect(page.getByRole('alert')).toContainText('not accepted');
+  await signIn(page);
+  await expect(page.getByRole('heading', { name: 'Review queue' })).toBeVisible();
+});
+
+test('baseline: five orders with Policy v1 figures', async () => {
+  await ingest('A', 'Baseline');
+  await page.goto('/orders');
+  const rows = page.locator('tbody tr');
+  await expect(rows).toHaveCount(5);
+  const row = (ref: string) => rows.filter({ hasText: `Order ${ref}` });
+  await expect(row('4471')).toContainText('€300.00');
+  await expect(row('4471')).toContainText('€340.00');
+  await expect(row('4471')).toContainText('Pending, not due');
+  await expect(row('4472')).toContainText('Settled');
+  await expect(row('4472')).toContainText('Realized');
+  await expect(row('4472')).toContainText('€155.00');
+  await expect(row('4473')).toContainText('Pending, overdue');
+  await expect(row('4473')).toContainText('€220.00');
+  await expect(row('4474')).toContainText('€130.00');
+  await expect(row('4475')).toContainText('Pending, due date unknown');
+  await expect(row('4475')).toContainText('€260.00');
+  await shot(page, 'orders-baseline');
+  await page.getByRole('link', { name: 'Order 4471' }).click();
+  await expect(page.getByRole('heading', { name: 'Booking 4471' })).toBeVisible();
+  await expect(page.getByText('Pickup unconfirmed')).toBeVisible();
+  await expect(page.getByText('ESTIMATED')).toBeVisible();
+  await expect(page.getByText('09:00', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('09:30', { exact: false }).first()).toBeVisible();
+});
+
+test('late_invoice: compare A vs B', async () => {
+  await ingest('B', 'Late invoice');
+  await page.goto(`/compare?a=${snap.A}&b=${snap.B}&order=harbor-4471`);
+  const row = (m: string) => page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: m, exact: true }) }).first();
+  await expect(row('Cost basis')).toContainText('€800.00 agreed');
+  await expect(row('Cost basis')).toContainText('€840.00 invoice');
+  await expect(row('Cost basis')).toContainText('+€40.00');
+  await expect(row('Projected margin')).toContainText('−€40.00');
+  await expect(row('Balance due')).toContainText('€300.00');
+  await expect(row('Balance due')).toContainText('€0.00');
+  await expect(row('Commission estimate')).toContainText('€30.00 held');
+  await expect(row('Actual settlement')).toContainText('Unknown');
+  await shot(page, 'compare-a-b');
+});
+
+test('I1 draft: edit and approve with the keyboard only', async () => {
+  await page.goto('/');
+  const link = page.getByRole('link', { name: /Review Invoice I1/ });
+  await expect(link).toBeVisible();
+  await tabTo(page, link);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: /Invoice I1/ })).toBeVisible();
+  const area = page.getByLabel('Draft text');
+  await expect(page.getByText('Pending review').first()).toBeVisible();
+  await tabTo(page, area);
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' Please reply by Friday.');
+  const save = page.getByRole('button', { name: 'Save draft' });
+  await pressButton(page, save, 'Space');
+  await expect(page.getByText('Version 2')).toBeVisible();
+  const approve = page.getByRole('button', { name: 'Approve draft' });
+  await pressButton(page, approve, 'Enter');
+  await expect(page.getByText('Ready for manual sending').first()).toBeVisible();
+  // No send control anywhere.
+  await expect(page.getByRole('button', { name: /send/i })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /send/i })).toHaveCount(0);
+  await expect(page.getByLabel('Draft text')).toHaveValue(/Please reply by Friday/);
+  await shot(page, 'draft-approved');
+  // Approval records the draft; it does not resolve the dispute or release the hold.
+  await page.goto('/orders/harbor-4471');
+  await expect(page.getByText('HELD', { exact: true })).toBeVisible();
+  await page.goto('/');
+  await expect(page.getByText('Invoice I1 differs from its purchase order')).toBeVisible();
+});
+
+test('pickup decision 09:30 with the keyboard only', async () => {
+  await page.goto('/reviews/pickup-4471');
+  await expect(page.getByRole('heading', { name: /Pickup conflict/ })).toBeVisible();
+  await expect(page.getByText('Merchant portal').first()).toBeVisible();
+  await expect(page.getByText('Supplier message (S1)').first()).toBeVisible();
+  const submit = page.getByRole('button', { name: 'Approve pickup value' });
+  await expect(submit).toBeDisabled();
+  await typeSegments(page, page.getByLabel('Time', { exact: true }), '0930A');
+  const boxes = page.getByRole('group', { name: /Evidence citations/ }).getByRole('checkbox');
+  await expect(boxes).toHaveCount(2);
+  await check(page, boxes.nth(0));
+  await check(page, boxes.nth(1));
+  await typeInto(page, page.getByLabel('Rationale'), 'Reviewed both claims and accepted the supplier time for this booking.');
+  await pressButton(page, submit, 'Enter');
+  await expect(page.getByText(/Decision recorded: Pickup resolution/)).toBeVisible();
+  await page.goto('/orders/harbor-4471');
+  await expect(page.getByText('Pickup verified')).toBeVisible();
+  await expect(page.getByText(/2026-12-15 09:30 Europe\/Paris/).first()).toBeVisible();
+  await expect(page.getByText('09:00').first()).toBeVisible(); // original claim retained
+  await expect(page.getByText('HELD', { exact: true })).toBeVisible();
+  await page.goto('/');
+  await expect(page.getByText('Invoice I1 differs from its purchase order')).toBeVisible();
+  await shot(page, 'pickup-decided');
+});
+
+test('M1 case decision, then propose and approve the scoped rule', async () => {
+  await page.goto('/reviews/unit-M1');
+  const boxes = page.getByRole('group', { name: 'Evidence citations' }).getByRole('checkbox');
+  const n = await boxes.count();
+  expect(n).toBeGreaterThan(0);
+  for (let i = 0; i < n; i++) await boxes.nth(i).check();
+  await page.getByLabel('Rationale').fill('Quantity 2 unit is two vehicles from 2026-12-01; four travelers are unchanged.');
+  await page.getByRole('button', { name: 'Resolve this case' }).click();
+  await expect(page.getByText(/Decision recorded: Unit meaning case/)).toBeVisible();
+  // A case decision alone creates no rule.
+  await page.getByRole('link', { name: /Propose a reusable rule/ }).click();
+  await expect(page.getByRole('heading', { name: 'Company memory' })).toBeVisible();
+  await expect(page.getByLabel('Case decision ID')).not.toHaveValue('');
+  await page.getByRole('button', { name: 'Propose rule' }).click();
+  await expect(page.getByText('Proposed, not active').first()).toBeVisible();
+  await shot(page, 'memory-proposed');
+  await page.getByRole('button', { name: 'Approve rule' }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Approved' }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve rule' })).toBeDisabled();
+});
+
+test('grouped_invoice, clarification, identity mapping, underallocation blocked, G1 allocation approved', async () => {
+  await ingest('G', 'Grouped invoice');
+  await ingest('S', 'Supplier clarification');
+  await page.goto('/reviews/identity-G1-S-73');
+  await expect(page.getByRole('heading', { name: /Grouped bill G1/ }).first()).toBeVisible();
+  const lines = page.getByRole('table').first();
+  await expect(lines).toContainText('S-73');
+  await expect(lines).toContainText('PO3 / 4473 or PO5 / 4475 (unresolved)');
+  await expect(lines).toContainText('Not normalised, in review');
+  await expect(page.getByText('S-73 refers to PO3')).toBeVisible();
+  await expect(page.getByText(/pending €850\.00/)).toBeVisible();
+
+  const idForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Resolve identity' }) });
+  await idForm.getByLabel('Line', { exact: true }).selectOption('L1');
+  await idForm.getByLabel('Reviewed identity').selectOption({ label: 'PO3 / 4473' });
+  const boxes = idForm.getByRole('checkbox');
+  for (let i = 0; i < (await boxes.count()); i++) await boxes.nth(i).check();
+  await idForm.getByLabel('Rationale').fill('Supplier response maps S-73 to PO3 for order 4473.');
+  await idForm.getByRole('button', { name: 'Resolve identity' }).click();
+  await expect(idForm.getByText(/Decision recorded: Identity mapping/)).toBeVisible();
+
+  const alloc = page.locator('form[aria-labelledby="alloc-h"]');
+  await expect(alloc.getByLabel('L1 target order')).toHaveValue('harbor-4473');
+  await expect(alloc.getByLabel('L2 target order')).toHaveValue('harbor-4475');
+  // An underallocated proposal is blocked in the form...
+  await alloc.getByLabel('L1 amount (EUR)').fill('300.00');
+  await alloc.getByLabel('Rationale').fill('Reviewed allocation.');
+  await expect(alloc).toContainText('Does not conserve');
+  await expect(alloc).toContainText('Remaining €50.00');
+  await expect(alloc.getByRole('button', { name: 'Approve allocation' })).toBeDisabled();
+  // ...and by the server (422 invalid_allocation), with nothing recorded.
+  const detail = await (await fetch(`${BASE()}/api/reviews/identity-G1-S-73`, { headers: { 'X-API-Key': 'e2e-operator' } })).json() as any;
+  const evidence = detail.evidence.map((e: any) => e.evidence_id);
+  const res = await fetch(`${BASE()}/api/reviews/identity-G1-S-73/decision`, {
+    method: 'POST',
+    headers: { 'X-API-Key': 'e2e-operator', 'Idempotency-Key': 'e2e-under-1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      kind: 'grouped_bill_allocation',
+      allocations: [{ line_id: 'L1', order_id: 'harbor-4473', amount_cents: 30000 }, { line_id: 'L2', order_id: 'harbor-4475', amount_cents: 50000 }],
+      evidence_ids: evidence, rationale: 'underallocated', dependency_revision: detail.case.dependency_revision,
+    }),
+  });
+  expect(res.status).toBe(422);
+  expect((await res.json() as any).error).toBe('invalid_allocation');
+  // Proper allocation conserves and is approved.
+  await alloc.getByLabel('L1 amount (EUR)').fill('350.00');
+  await expect(alloc).toContainText('Conserved');
+  await alloc.getByRole('button', { name: 'Approve allocation' }).click();
+  await expect(alloc.getByText(/Decision recorded: Grouped bill allocation/)).toBeVisible();
+  await shot(page, 'g1-allocated');
+  await page.goto('/orders/harbor-4473');
+  await expect(page.getByText('ALLOC-G1-L1-4473-v1')).toBeVisible();
+  await page.goto('/orders/harbor-4475');
+  await expect(page.getByText('ALLOC-G1-L2-4475-v1')).toBeVisible();
+  await page.goto('/orders');
+  await expect(page.locator('tbody tr').filter({ hasText: 'Order 4473' })).toContainText('€220.00');
+  await expect(page.locator('tbody tr').filter({ hasText: 'Order 4475' })).toContainText('€260.00');
+});
+
+test('D-classification', async () => {
+  await page.goto('/reviews/classify-D');
+  const pick = (label: RegExp, v: string) => page.getByLabel(label).selectOption(v);
+  await pick(/^D-core/, 'bundle_core');
+  await pick(/^D-addon/, 'bundle_addon');
+  await pick(/^D-repeat/, 'double_entry');
+  await pick(/^D-single/, 'single');
+  await expect(page.getByText('Counted: D-core, D-addon, D-single. Excluded: D-repeat.')).toBeVisible();
+  await page.getByLabel('Rationale').fill('D-repeat shares lineage with D-core; the add-on is a separate service.');
+  await page.getByRole('button', { name: 'Approve classification' }).click();
+  await expect(page.getByText(/Decision recorded: Duplicate bundle classification/)).toBeVisible();
+});
+
+test('voice test link shows on the Events screen and the test-pay page is minimal', async () => {
+  await ingest('R', 'Refresh portal');
+  const wrong = await voice('/api/voice/booking', { booking_ref: '4471', verification_code: '000000' });
+  expect(wrong.status).toBe(403);
+  const b = await voice('/api/voice/booking', { booking_ref: '4471', verification_code: '012345' });
+  expect(b.status).toBe(200);
+  expect(b.json).toMatchObject({ status: 'confirmed', balance_cents: 30000, pickup: { state: 'verified', time: '09:30' } });
+  const l = await voice('/api/voice/payment-link', { booking_ref: '4471', verification_code: '012345' }, 'e2e-link-1');
+  expect(l.status).toBe(201);
+  expect(l.json).toEqual({ status: 'created', test_only: true, amount_cents: 30000, currency: 'EUR' });
+  expect(JSON.stringify(l.json)).not.toContain('test-pay');
+
+  await page.goto('/events');
+  await expect(page.getByText('Test link created')).toBeVisible();
+  const link = page.getByRole('link', { name: new RegExp(`${BASE()}/test-pay/`) });
+  await expect(link).toBeVisible();
+  await expect(page.getByText('No delivery or charge is implied.')).toBeVisible();
+  await shot(page, 'events-test-link');
+  const url = await link.getAttribute('href');
+
+  const pay = await ctx.newPage();
+  await pay.goto(url!);
+  await expect(pay.getByRole('heading', { name: 'Test payment' })).toBeVisible();
+  const text = (await pay.locator('body').innerText()).split('\n').map((t) => t.trim()).filter(Boolean);
+  expect(text).toEqual(['Test payment', 'Amount: €300.00', 'No money will move.']);
+  expect(await pay.locator('button, input, a, form').count()).toBe(0);
+  await shot(pay, 'test-pay');
+  await pay.close();
+  // A bad token is a generic unavailable page.
+  const bad = await ctx.newPage();
+  const r = await bad.goto(`${BASE()}/test-pay/not-a-token`);
+  expect(r!.status()).toBe(404);
+  await bad.close();
+});
+
+test('historical snapshot mode disables actions', async () => {
+  await page.goto(`/reviews/pickup-4471?snapshot=${snap.A}`);
+  await expect(page.getByText(/Historical view of/)).toBeVisible();
+  await expect(page.getByText(/Read-only: this is a historical view/).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve pickup value' })).toHaveCount(0);
+  await page.goto(`/reviews/invoice-I1?snapshot=${snap.B}`);
+  await expect(page.getByText(/Historical view of/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Approve draft|Save draft/ })).toHaveCount(0);
+  await expect(page.getByLabel('Draft text')).toHaveJSProperty('readOnly', true);
+  await page.goto(`/ingest?snapshot=${snap.A}`);
+  await expect(page.getByText('Historical view: ingestion is read-only.')).toBeVisible();
+  for (const b of await page.getByRole('button', { name: /Baseline|Late invoice|Grouped invoice|Supplier clarification|Refresh portal/ }).all()) {
+    await expect(b).toBeDisabled();
+  }
+  // Historical original claims remain: A had no decision, so pickup is unconfirmed there.
+  await page.goto(`/orders/harbor-4471?snapshot=${snap.A}`);
+  await expect(page.getByText('Pickup unconfirmed')).toBeVisible();
+  await shot(page, 'historical-order');
+});

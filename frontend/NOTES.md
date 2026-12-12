@@ -30,3 +30,30 @@ All requests use `cache: no-store`, `X-API-Key` (operator key from sign-in, memo
 8. **Memory:** proposal body `{decision_id, kind, evidence_ids, scope:{supplier, product, effective_from}, source_label, meaning}`; response `{proposal_id, version, state, rule, dependency_revision}`; approve body `{proposal_version, dependency_revision}`. There is no list route, so "rule versions" shows those seen this session.
 9. **Historical** is decided by the server `freshness`, not by the presence of `?snapshot=`.
 10. Competitor comparison UI is not built.
+
+
+## Wave 3: wired to the real server
+The real server (`backend/crates/server/NOTES.md`) already matched most assumptions above, so the types were extended rather than reshaped. Verified against `backend/target/debug/pecunia` for baseline, orders, late_invoice, reviews and details (pickup, I1, M1, G1, D), drafts, decisions, memory, voice, payment link, events, test-pay.
+
+API mismatches fixed:
+- Company memory prefilled evidence `M1-L, M1-N`, which the server rejects (400). The unit-meaning decision link now carries the decision's real evidence IDs (`?decision=&evidence=`); the field starts empty on a manual visit.
+- Duplicate/bundle classification sent row IDs as `evidence_ids` (400). It now cites the case's evidence IDs.
+- G1 identity candidates: the top-level `candidates` list repeats `harbor-4475`. The identity form now uses the selected line's own candidates; the allocation form re-mounts when a line's candidates change (after the identity decision) so target orders prefill.
+- Types added: `portal_booking_ref`, `cost_basis`, `case_states`, `approved_class`, `unit_normalization`, per-line `allocation`, `approved_allocation_cents`, decision `allocations`/`line_id`/`resolved_order_id`. The G1 table shows per-line unit normalisation ("2 vehicles; 4 travelers" or "Not normalised, in review").
+- Already correct: `booking_ref` `4471`, case ids without prefix, `voice_events` on orders/reviews, JSON from `/test-pay/{token}` on `Accept: application/json`. Real browser navigation to a test link gets the server's HTML page, so the SPA `/test-pay` view is only used in mock mode.
+- Mock mode (`npm run dev:mock`) still works and is labelled "Mock data".
+
+## Backend requests
+1. Snapshot hashes are unpadded hex (`{:x}` of a u64), so they are sometimes 15 characters. Pad to 16 or document it; clients should not assume a fixed length.
+2. `applied_rule` on a G1 review has `scope: {}` and null `approved_by`/`approved_at`. Return the approved rule's scope and approval fields so the UI can show them.
+3. `candidates` on the grouped-bill review repeats an identity (`harbor-4475` with two reasons). The UI no longer depends on it; de-duplicate or drop it.
+4. Gateway child outlives the server and ignores SIGTERM (another agent is fixing it). The e2e harness records and kills exact PIDs regardless.
+
+## Accessibility results (axe, WCAG 2.0/2.1 A and AA, `@axe-core/playwright`)
+Scanned at 1280x800 and 390x844: queue, orders, order 4471, cases I1, pickup, M1, G1, D, historical case, memory, compare, ingest, events, plus sign-in. Remaining violations: none. Fixed: skip link target size (44px), date/time inputs showed no focus outline (`input:focus-within`).
+
+## Screen-check results
+- Keyboard-only: the I1 draft edit, save and approve, and the pickup decision (date, time, citations, rationale, submit) are completed with Tab/Shift+Tab/Enter/Space only.
+- Skip link works and moves focus to `main`; every Tab stop on a case screen shows a focus indicator; disclosures expose `aria-expanded`; every visible control has an accessible name; pills and badges always carry text.
+- 390x844: no page-wide horizontal overflow (events URL wraps; G1 and D tables sit in labelled scroll regions), touch targets at least 44px, evidence/draft/decision stack in reading order. 200% text and reduced motion checked on the queue.
+- Not checked automatically: high-contrast mode (a `forced-colors` rule exists), long hashes beyond those in the data.

@@ -39,8 +39,9 @@ export function CaseDetail() {
                   <p>
                     Document total {formatMoney(data.grouped_bill.document_total_cents)} · linked {formatMoney(data.grouped_bill.linked_cents)} · unlinked {formatMoney(data.grouped_bill.unlinked_cents)} · pending {formatMoney(data.grouped_bill.pending_cents)}
                   </p>
+                  <div className="scroll" role="region" aria-label="Grouped bill lines" tabIndex={0}>
                   <table>
-                    <thead><tr><th scope="col">Line</th><th scope="col" className="num">Qty × price</th><th scope="col" className="num">Total</th><th scope="col">Candidates</th></tr></thead>
+                    <thead><tr><th scope="col">Line</th><th scope="col" className="num">Qty × price</th><th scope="col" className="num">Total</th><th scope="col">Candidates</th><th scope="col">Unit meaning</th></tr></thead>
                     <tbody>
                       {data.grouped_bill.lines.map((l) => (
                         <tr key={l.line_id}>
@@ -48,14 +49,17 @@ export function CaseDetail() {
                           <td className="num">{l.quantity} × {formatMoney(l.unit_price_cents)}</td>
                           <td className="num">{formatMoney(l.total_cents)}</td>
                           <td>{l.candidates.map((x) => x.label).join(' or ') || 'None'}{l.candidates.length > 1 ? ' (unresolved)' : ''}</td>
+                          <td>{l.unit_normalization?.status === 'applied' ? (l.unit_normalization.summary ?? 'Rule applied') : 'Not normalised, in review'}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </Section>
               ) : null}
               {data.classification_items ? (
                 <Section title="Rows side by side">
+                  <div className="scroll" role="region" aria-label="Classification rows" tabIndex={0}>
                   <table>
                     <thead><tr><th scope="col">Row</th><th scope="col">Service</th><th scope="col">Order</th><th scope="col">Source</th><th scope="col">Lineage</th></tr></thead>
                     <tbody>
@@ -64,6 +68,7 @@ export function CaseDetail() {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </Section>
               ) : null}
               {data.applied_rule ? (
@@ -96,12 +101,12 @@ export function CaseDetail() {
                 {c.kind === 'grouped_bill' && data.grouped_bill ? (
                   <>
                     <CitedDecision caseId={c.id} kind="identity_mapping" evidenceOptions={evOptions} dependencyRevision={c.dependency_revision} readOnly={readOnly} onDone={reload} onReload={reload}
-                      lines={data.grouped_bill.lines.filter((l) => l.candidates.length > 1)} candidates={data.candidates} submitLabel="Resolve identity" intro="Review the candidates and the supplier response before choosing. No candidate is attached automatically." />
-                    <AllocationForm caseId={c.id} bill={data.grouped_bill} evidenceIds={data.evidence.map((e) => e.evidence_id)} dependencyRevision={c.dependency_revision} readOnly={readOnly} onDone={reload} onReload={reload} />
+                      lines={data.grouped_bill.lines.filter((l) => l.candidates.length > 1)} submitLabel="Resolve identity" intro="Review the candidates and the supplier response before choosing. No candidate is attached automatically." />
+                    <AllocationForm key={data.grouped_bill.lines.map((l) => l.candidates.map((x) => x.id).join('+')).join('|')} caseId={c.id} bill={data.grouped_bill} evidenceIds={data.evidence.map((e) => e.evidence_id)} dependencyRevision={c.dependency_revision} readOnly={readOnly} onDone={reload} onReload={reload} />
                   </>
                 ) : null}
                 {c.kind === 'duplicate_bundle' && data.classification_items ? (
-                  <ClassifyForm caseId={c.id} items={data.classification_items} dependencyRevision={c.dependency_revision} readOnly={readOnly} onDone={reload} onReload={reload} />
+                  <ClassifyForm caseId={c.id} items={data.classification_items} evidenceIds={data.evidence.map((e) => e.evidence_id)} dependencyRevision={c.dependency_revision} readOnly={readOnly} onDone={reload} onReload={reload} />
                 ) : null}
               </Section>
             </div>

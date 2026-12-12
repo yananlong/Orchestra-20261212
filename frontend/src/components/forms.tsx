@@ -130,7 +130,7 @@ export function CitedDecision({
 }: {
   caseId: string; kind: 'unit_meaning_case' | 'identity_mapping'; evidenceOptions: { id: string; label: string }[];
   dependencyRevision: string; readOnly: boolean; onDone: () => void; onReload?: () => void;
-  lines?: { line_id: string; label: string }[]; candidates?: Candidate[]; submitLabel: string; intro?: string;
+  lines?: { line_id: string; label: string; candidates?: Candidate[] }[]; candidates?: Candidate[]; submitLabel: string; intro?: string;
 }) {
   const [cited, setCited] = useState<string[]>([]);
   const [why, setWhy] = useState('');
@@ -139,6 +139,7 @@ export function CitedDecision({
   const [done, setDone] = useState<DecisionRecord | null>(null);
   const act = useAction();
   if (readOnly) return <ReadOnlyNote />;
+  const lineCands = lines?.find((l) => l.line_id === line)?.candidates ?? candidates ?? [];
   const valid = cited.length > 0 && why.trim() && (kind === 'unit_meaning_case' || (line && cand));
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -155,11 +156,11 @@ export function CitedDecision({
       {intro ? <p className="muted">{intro}</p> : null}
       {kind === 'identity_mapping' ? (
         <div className="form-row">
-          <Field label="Line">{(id) => <select id={id} value={line} onChange={(e) => setLine(e.target.value)}>{lines?.map((l) => <option key={l.line_id} value={l.line_id}>{l.label}</option>)}</select>}</Field>
+          <Field label="Line">{(id) => <select id={id} value={line} onChange={(e) => { setLine(e.target.value); setCand(''); }}>{lines?.map((l) => <option key={l.line_id} value={l.line_id}>{l.label}</option>)}</select>}</Field>
           <Field label="Reviewed identity">{(id) => (
             <select id={id} value={cand} onChange={(e) => setCand(e.target.value)} required>
               <option value="">Choose a candidate</option>
-              {candidates?.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              {lineCands.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
           )}</Field>
         </div>
@@ -171,7 +172,7 @@ export function CitedDecision({
       {done ? (
         <>
           <DecisionResult d={done} />
-          {kind === 'unit_meaning_case' ? <p><Link to={`/memory?decision=${encodeURIComponent(done.decision_id)}`}>Propose a reusable rule from this decision</Link></p> : null}
+          {kind === 'unit_meaning_case' ? <p><Link to={`/memory?decision=${encodeURIComponent(done.decision_id)}&evidence=${encodeURIComponent(done.evidence_ids.join(','))}`}>Propose a reusable rule from this decision</Link></p> : null}
         </>
       ) : null}
     </form>
@@ -268,9 +269,9 @@ export function AllocationForm({
 // ---------------------------------------------------------------- duplicate / bundle
 const COUNTED: Classification[] = ['bundle_core', 'bundle_addon', 'single'];
 export function ClassifyForm({
-  caseId, items, dependencyRevision, readOnly, onDone, onReload,
-}: { caseId: string; items: ClassificationItem[]; dependencyRevision: string; readOnly: boolean; onDone: () => void; onReload?: () => void }) {
-  const [sel, setSel] = useState<Record<string, Classification | ''>>(() => Object.fromEntries(items.map((i) => [i.id, i.suggested ?? ''])));
+  caseId, items, evidenceIds, dependencyRevision, readOnly, onDone, onReload,
+}: { caseId: string; items: ClassificationItem[]; evidenceIds: string[]; dependencyRevision: string; readOnly: boolean; onDone: () => void; onReload?: () => void }) {
+  const [sel, setSel] = useState<Record<string, Classification | ''>>(() => Object.fromEntries(items.map((i) => [i.id, i.approved_class ?? i.suggested ?? ''])));
   const [why, setWhy] = useState('');
   const [done, setDone] = useState<DecisionRecord | null>(null);
   const act = useAction();
@@ -283,7 +284,7 @@ export function ClassifyForm({
     if (!complete || !why.trim()) return;
     const r = await act.run(() => api.decide(caseId, {
       kind: 'duplicate_bundle_classification', classifications: sel as Record<string, Classification>,
-      evidence_ids: items.map((i) => i.id), rationale: why.trim(), dependency_revision: dependencyRevision,
+      evidence_ids: evidenceIds, rationale: why.trim(), dependency_revision: dependencyRevision,
     }));
     if (r) { setDone(r); onDone(); }
   }

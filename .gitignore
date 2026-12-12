@@ -37,3 +37,9 @@ __pycache__/
 node_modules/
 dist/
 .venv/
+
+# e2e
+e2e/artifacts/
+e2e/node_modules/
+test-results/
+playwright-report/
