@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-The proposed demo uses Python, FastAPI, Jinja and minimal JavaScript. One application process owns an embedded TuringDB ledger. Firecrawl reads HTML and PolyAI calls the service from a browser conversation. Hosting is conditional on a kickoff test. See the [deployment decision](docs/architecture.md#runtime).
+The proposed demo uses Python, FastAPI, Jinja and minimal JavaScript. One application process owns an embedded TuringDB ledger. Firecrawl reads HTML and PolyAI calls the service from a browser conversation. Hosting is conditional on a kickoff test. See the [deployment decision](architecture.md#runtime).
 
 ## Users
 
@@ -40,7 +40,7 @@ The demo requires live Firecrawl, TuringDB and PolyAI. Prior captures and record
 
 ## Evidence on Hand
 
-The existing operations frontend under `/home/dbk/frontend` supplies visual and layout references only. Leave its backend, data and account access untouched. [Demo fixtures](docs/demo-and-delivery.md) specify the new synthetic examples. This repository contains design documents only. No deployment, implementation, testing result or customer endorsement is implied.
+The existing operations frontend under `/home/dbk/frontend` supplies visual and layout references only. Leave its backend, data and account access untouched. [Demo fixtures](demo-and-delivery.md) specify the new synthetic examples. This repository contains design documents only. No deployment, implementation, testing result or customer endorsement is implied.
 
 ## Product Principles
 

@@ -74,7 +74,7 @@ Use the system stack throughout. Give the page one title, sections a short headi
 
 ## Layout
 
-Keep the existing centered 1200px maximum shell and desktop gutters. Align checks, the review queue and tables to one left edge. At narrow widths, wrap context controls, stack each row in label/value pairs and put evidence below its owning amount. Preserve reading order across breakpoints. See [screen briefs](docs/experience-design.md) for the 1280px and 390px checks.
+Keep the existing centered 1200px maximum shell and desktop gutters. Align checks, the review queue and tables to one left edge. At narrow widths, wrap context controls, stack each row in label/value pairs and put evidence below its owning amount. Preserve reading order across breakpoints. See [screen briefs](experience-design.md) for the 1280px and 390px checks.
 
 ## Elevation & Depth
 

@@ -1,6 +1,6 @@
 # Experience design
 
-Proposed screen briefs for the [Pecunia visual system](../DESIGN.md). The operator should be able to explain a change in margin and return to the same order without losing the selected snapshot. Layouts below are text wireframes with illustrative times and shortened snapshot labels.
+Proposed screen briefs for the [Pecunia visual system](DESIGN.md). The operator should be able to explain a change in margin and return to the same order without losing the selected snapshot. Layouts below are text wireframes with illustrative times and shortened snapshot labels.
 
 ## Merchant portal
 
