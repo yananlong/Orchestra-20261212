@@ -1,6 +1,6 @@
 # Experience design
 
-Proposed screen briefs for the [Pecunia visual system](../DESIGN.md). The operator starts with the review queue, sees the evidence beside the action, and can return without losing the selected snapshot. Layouts are text wireframes with illustrative times and shortened snapshot labels.
+Proposed screen briefs for the [Pecunia visual system](DESIGN.md). The operator starts with the review queue, sees the evidence beside the action, and can return without losing the selected snapshot. Layouts are text wireframes with illustrative times and shortened snapshot labels.
 
 ## Merchant portal
 

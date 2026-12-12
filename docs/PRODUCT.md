@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-The proposed demo uses Python, FastAPI, Jinja and minimal JavaScript. One application process owns an embedded TuringDB graph. Firecrawl reads synthetic merchant HTML and PolyAI connects through a browser conversation. Hosting is conditional on a kickoff test. See the [deployment decision](docs/architecture.md#runtime).
+The proposed demo uses Python, FastAPI, Jinja and minimal JavaScript. One application process owns an embedded TuringDB graph. Firecrawl reads synthetic merchant HTML and PolyAI connects through a browser conversation. Hosting is conditional on a kickoff test. See the [deployment decision](architecture.md#runtime).
 
 ## Users
 
@@ -42,7 +42,7 @@ The demo requires live Firecrawl on both the synthetic merchant portal and confi
 
 ## Evidence on Hand
 
-The existing operations frontend and its documentation under `/home/dbk/frontend` are read-only references for workflow, source semantics and layout. Do not run its services or access its databases, accounts or credentials. [Demo fixtures](docs/demo-and-delivery.md) specify new synthetic examples. This repository contains design documents only. No deployment, implementation, test result or customer endorsement is implied.
+The existing operations frontend and its documentation under `/home/dbk/frontend` are read-only references for workflow, source semantics and layout. Do not run its services or access its databases, accounts or credentials. [Demo fixtures](demo-and-delivery.md) specify new synthetic examples. This repository contains design documents only. No deployment, implementation, test result or customer endorsement is implied.
 
 ## Product Principles
 
