@@ -114,7 +114,9 @@ pub fn build_order(st: &AppState, v: &GraphView, okey: &str) -> Option<OrderMode
     let linked = msgs.iter().any(|m| m.order_key.as_deref() == Some(okey));
     let commission = linked.then(|| {
         let pay = payments.first();
-        let ctx = CommissionContext { roster: ["A1", "A2", "A3", "A4"].map(String::from).to_vec(), ambiguous_identities: BTreeSet::new() };
+        // A chat account with no reviewed account-to-human mapping is an ambiguous identity: it cannot earn credit.
+        let ambiguous = v.nodes("Message").iter().filter(|m| m.get("mapped_staff").and_then(Value::as_bool) == Some(false)).map(|m| so(m, "alias")).collect();
+        let ctx = CommissionContext { roster: ["A1", "A2", "A3", "A4"].map(String::from).to_vec(), ambiguous_identities: ambiguous };
         finance::commission_with(&facts, &msgs, pay.and_then(|p| parse_ts(s(p, "paid_at"))), pay.and_then(|p| s(p, "receipt_ref")), &ctx)
     });
 
@@ -259,6 +261,7 @@ pub fn evidence_json(st: &AppState, v: &GraphView, id: &str) -> Option<Value> {
     Some(json!({
         "evidence_id": id, "source_type": source_type, "locator": e.get("locator"), "source_time": e.get("source_time"),
         "precision": e.get("precision"), "observed_at": e.get("observed_at"), "extract": extract, "tier": tier, "batch_id": e.get("batch_id"),
+        "lineage": e.get("lineage"), "link_tier": e.get("link_tier"),
     }))
 }
 

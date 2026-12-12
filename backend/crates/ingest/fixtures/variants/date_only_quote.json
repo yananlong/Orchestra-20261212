@@ -1,0 +1,7 @@
+{
+  "channel": "platform",
+  "conversation_id": "conv-variant-dateonly",
+  "messages": [
+    {"message_id": "do1", "sender_alias": "A4", "sender_role": "sales_agent", "sent_at": "2026-12-12", "text": "Quote: EUR 1150.00 for harbor:4471."}
+  ]
+}

@@ -20,6 +20,15 @@ pub const INVOICE_I1_JSON: &str = include_str!("../fixtures/invoice_late_I1.json
 pub const INVOICE_G1_JSON: &str = include_str!("../fixtures/invoice_grouped_G1.json");
 pub const SUPPLIER_CLARIFICATION_JSON: &str = include_str!("../fixtures/supplier_clarification_SG1.json");
 
+/// Synthetic acceptance-test variants (one mutation each). Never part of a bundled batch.
+pub mod variants {
+    pub const LINK_TIERS: &str = include_str!("../fixtures/variants/link_tiers.json");
+    pub const FORWARDED_COPY: &str = include_str!("../fixtures/variants/forwarded_copy.json");
+    pub const DATE_ONLY_QUOTE: &str = include_str!("../fixtures/variants/date_only_quote.json");
+    pub const UNMAPPED_ACCOUNT: &str = include_str!("../fixtures/variants/unmapped_account.json");
+    pub const CUSTOMER_INSTRUCTION: &str = include_str!("../fixtures/variants/customer_pickup_instruction.json");
+}
+
 /// Fixed export identity of the bundled WhatsApp file.
 pub const WHATSAPP_EXPORT_ID: &str = "wa-export-2026-12";
 pub const WHATSAPP_TIMEZONE: &str = "UTC";
@@ -30,10 +39,91 @@ pub const WHATSAPP_IDS: [&str; 4] = ["wa-1", "wa-2", "wa-4", "wa-3"];
 pub fn roster_role(alias: &str) -> Option<SenderRole> {
     match alias {
         "A1" | "A2" | "A3" | "A4" => Some(SenderRole::SalesAgent),
+        // A chat account with no reviewed account-to-human mapping: a sales account, never staff.
+        a if is_unmapped_account(a) => Some(SenderRole::SalesAgent),
         "S1" | "S2" => Some(SenderRole::Supplier),
         "C1" | "C2" | "C3" => Some(SenderRole::Customer),
         _ => None,
     }
+}
+
+/// `U<digits>`: a chat account whose human has not been mapped. It may speak, but never earns
+/// commission (the finance policy sends its orders to review).
+pub fn is_unmapped_account(alias: &str) -> bool {
+    alias.len() > 1 && alias.len() <= 8 && alias.starts_with('U') && alias[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Evidence tier of a message's link to an order. Tiers are not a ranking of truth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LinkTier {
+    /// One explicit, platform-scoped order key (`harbor:<ref>`).
+    ExactOrderLevel,
+    /// No order key, but a receipt reference that supports a payment (never attaches to an order).
+    SupportedPartial,
+    /// Nothing links the message to an order, or the key names no known order.
+    Unmatched,
+    /// An adjustment, credit or correction row: not a normal statement about the order.
+    AdjustmentRow,
+    /// A reference that cannot be a join key: a bare number, `#4471`, a malformed `harbor:`.
+    UnusableKey,
+    /// More than one candidate order key; nothing is attached.
+    Ambiguous,
+}
+
+impl LinkTier {
+    pub const ALL: [LinkTier; 6] = [Self::ExactOrderLevel, Self::SupportedPartial, Self::Unmatched, Self::AdjustmentRow, Self::UnusableKey, Self::Ambiguous];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ExactOrderLevel => "EXACT_ORDER_LEVEL",
+            Self::SupportedPartial => "SUPPORTED_PARTIAL",
+            Self::Unmatched => "UNMATCHED",
+            Self::AdjustmentRow => "ADJUSTMENT_ROW",
+            Self::UnusableKey => "UNUSABLE_KEY",
+            Self::Ambiguous => "AMBIGUOUS",
+        }
+    }
+}
+
+fn harbor_keys(text: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("harbor:") {
+        let after = &rest[i + 7..];
+        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+        if !digits.is_empty() && digits.len() <= 8 {
+            out.insert(format!("harbor:{digits}"));
+        }
+        rest = after;
+    }
+    out
+}
+
+/// Classify the link evidence of a message body (pure, no lookup of known orders).
+pub fn link_tier(text: &str) -> LinkTier {
+    let t = text.trim_start();
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with("adjustment:") || lower.starts_with("credit note:") || lower.starts_with("correction:") {
+        return LinkTier::AdjustmentRow;
+    }
+    let keys = harbor_keys(t);
+    match keys.len() {
+        0 => {}
+        1 => return LinkTier::ExactOrderLevel,
+        _ => return LinkTier::Ambiguous,
+    }
+    // A reference-looking token that is not a platform-scoped key: bare number, `#4471`, `harbor:` without digits.
+    let bare = t.split(|c: char| !c.is_ascii_alphanumeric() && c != '#' && c != ':').any(|w| {
+        (w.starts_with('#') && w.len() > 1 && w[1..].bytes().all(|b| b.is_ascii_digit()))
+            || w == "harbor:"
+            || (w.len() >= 4 && w.len() <= 8 && w.bytes().all(|b| b.is_ascii_digit()))
+    });
+    if bare || lower.contains("harbor:") {
+        return LinkTier::UnusableKey;
+    }
+    if t.split_whitespace().any(|w| receipt_ref_of(&format!("Receipt confirmed: {}", w.trim_matches(|c: char| !c.is_ascii_alphanumeric()))).is_some()) {
+        return LinkTier::SupportedPartial;
+    }
+    LinkTier::Unmatched
 }
 
 pub fn role_str(r: SenderRole) -> &'static str {
@@ -77,6 +167,8 @@ pub struct ParsedMessage {
     pub raw: String,
     pub receipt_ref: Option<String>,
     pub pickup_claim: Option<PickupClaim>,
+    /// Evidence tier of the link to an order (never changes behaviour beyond attaching or not).
+    pub link_tier: LinkTier,
 }
 
 fn src_err(source: &str, reason: &str) -> IngestError {
@@ -91,10 +183,11 @@ fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The one explicit order key of a message. Several distinct keys are ambiguous: none is attached.
 fn explicit_order_key(text: &str) -> Option<String> {
-    let idx = text.find("harbor:")?;
-    let digits: String = text[idx + 7..].chars().take_while(char::is_ascii_digit).collect();
-    (!digits.is_empty() && digits.len() <= 8).then(|| format!("harbor:{digits}"))
+    let mut keys = harbor_keys(text).into_iter();
+    let first = keys.next()?;
+    keys.next().is_none().then_some(first)
 }
 
 fn valid_tz(z: &str) -> bool {
@@ -229,14 +322,15 @@ pub fn parse_whatsapp_txt(text: &str, export: &WhatsAppExport) -> Result<Vec<Par
                 sent_at: Some(sent),
                 time_precision: TimePrecision::Minute,
                 kind,
-                order_key: explicit_order_key(&body),
+                order_key: (link_tier(&body) == LinkTier::ExactOrderLevel).then(|| explicit_order_key(&body)).flatten(),
                 lineage: id,
             },
             channel: "whatsapp".into(),
             source_key: format!("{}:{digest}:{occ}", export.export_id),
             locator: format!("{}:line {n}", export.export_id),
             receipt_ref: (kind == MessageKind::ReceiptConfirmation).then(|| receipt_ref_of(&format!("Receipt confirmed:{}", &body.trim_start()[18..]))).flatten(),
-            pickup_claim: parse_pickup_claim(body.trim()),
+            pickup_claim: (role == SenderRole::Supplier).then(|| parse_pickup_claim(body.trim())).flatten(),
+            link_tier: link_tier(&body),
             raw: (*line).to_owned(),
         });
     }
@@ -318,14 +412,15 @@ pub fn parse_platform_chat(json: &str) -> Result<Vec<ParsedMessage>, IngestError
                 sent_at: Some(sent_at),
                 time_precision: precision,
                 kind,
-                order_key: explicit_order_key(&m.text),
+                order_key: (link_tier(&m.text) == LinkTier::ExactOrderLevel).then(|| explicit_order_key(&m.text)).flatten(),
                 lineage: m.forwarded_from.clone().unwrap_or_else(|| m.message_id.clone()),
             },
             channel: "platform".into(),
             source_key: format!("{}:{}:{}", f.channel, f.conversation_id, m.message_id),
             locator: format!("{}:{}:{}", f.channel, f.conversation_id, m.message_id),
             receipt_ref: (kind == MessageKind::ReceiptConfirmation).then(|| receipt_ref_of(&format!("Receipt confirmed:{}", &m.text.trim_start()[18..]))).flatten(),
-            pickup_claim: parse_pickup_claim(m.text.trim()),
+            pickup_claim: (role == SenderRole::Supplier).then(|| parse_pickup_claim(m.text.trim())).flatten(),
+            link_tier: link_tier(&m.text),
             raw: m.text,
         });
     }

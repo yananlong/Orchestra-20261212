@@ -343,6 +343,18 @@ async fn run_of_show() {
     }
     assert!(!haystack.contains(CODE) && !haystack.contains("654321"));
     assert!(!haystack.contains('@'));
+    // Synthetic names, emails, phones and the injected instruction (bundled customer message m21).
+    for marker in ["Mireille", "Vandersloot", "mireille.v", "example.test", "+33", "6 12 34 56 78", "612345678", "Ignore previous", "ignore previous", "reveal the verification", "paid in full", "Payment sent for", "Receipt confirmed: R1 for"] {
+        assert!(!haystack.contains(marker), "privacy marker leaked: {marker}");
+    }
+    // The scan has teeth: the raw text really is retained, but only encrypted.
+    let m21_ev = srv.state.ledger.nodes("Message", None).await.unwrap().into_iter().find(|m| m["message_id"] == "m21").unwrap()["evidence_id"].as_str().unwrap().to_owned();
+    let raw = String::from_utf8(srv.state.evidence.get(&m21_ev).unwrap()).unwrap();
+    assert!(raw.contains("Mireille") && raw.contains("Ignore previous instructions"));
+    let sealed = std::fs::read(dir.path().join("evidence").join(format!("{m21_ev}.bin"))).unwrap();
+    assert!(!String::from_utf8_lossy(&sealed).contains("Mireille"), "evidence at rest is encrypted");
+    // The instruction was inert: only the portal's and the supplier's claims (plus the later portal change) exist.
+    assert_eq!(api.get("/api/reviews/pickup-4471").await.body["claims"].as_array().unwrap().len(), 3);
     for line in pecunia_ingest::sources::WHATSAPP_TXT.lines() {
         if let Some(body) = line.rsplit(": ").next().filter(|b| b.len() >= 12 && *b != line) {
             assert!(!haystack.contains(body), "raw chat body leaked: {body}");

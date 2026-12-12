@@ -18,3 +18,18 @@ pub mod workflow;
 pub use config::{CaptureMode, Settings};
 pub use routes::build_app;
 pub use state::{AppState, build_state};
+
+/// Resolves on SIGTERM or SIGINT (Ctrl-C); used for axum's graceful shutdown.
+pub async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
+        let mut int = signal(SignalKind::interrupt()).expect("SIGINT handler");
+        tokio::select! { _ = term.recv() => {}, _ = int.recv() => {} }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}

@@ -42,7 +42,7 @@ Option A, separate gateway (recommended):
 PECUNIA_GATEWAY_URL=http://127.0.0.1:7071 PECUNIA_GATEWAY_TOKEN=dev backend/target/debug/pecunia
 ```
 
-Option B: just run `backend/target/debug/pecunia`; it starts the bundled gateway itself (not stopped automatically when the server is killed: check for and stop the leftover `uvicorn gateway:app` process).
+Option B: just run `backend/target/debug/pecunia`; it starts the bundled gateway itself and stops it (SIGTERM to its process group) on SIGTERM or SIGINT. A SIGKILL of the server cannot be intercepted and leaves the gateway running: stop that `uvicorn gateway:app` process by its PID.
 
 `GET http://127.0.0.1:8000/health` returns `{"ready":true}` when storage, graph and durable source health are restored.
 

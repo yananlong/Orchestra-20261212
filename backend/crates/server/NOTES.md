@@ -33,7 +33,8 @@ Added (not in the contract): `GET /api/operator/events` returning `{events:[Voic
 - Historical source health uses the latest revision started at or before the snapshot's `submitted_at` (the manifest does not store the journal revision).
 - Source freshness for non-portal sources uses a 24 h threshold.
 - Competitors: `GET /api/competitors` returns the envelope with `offers: []` and a reason. Competitor freshness (when built) must use `pecunia_core::finance::comparison_eligible` only.
-- The ledger test `unrecoverable_graph_state_fails_closed` failed once under a parallel full-workspace run and passed on rerun; not touched here.
+- Decisions consume their revision: a second decision of the same kind (and line, for identity) recorded against the same `dependency_revision` is 409 `stale_dependency`. Re-deciding needs a relevant change that moves the revision. (This is what makes concurrent decisions yield exactly one winner.)
+- `PECUNIA_VOICE_RATE_LIMIT` (default 120/min) exists only so the latency test can measure more than 120 calls; do not set it in the demo.
 
 ## Where the server touches capture (for the `pecunia-firecrawl` swap)
 - `state.rs::Inner::adapter()` builds `SimulatedCapture::with_clock(capture_base)` or `FirecrawlCapture::with_clock(api, key, origin, clock)` behind `PECUNIA_CAPTURE_MODE`.
@@ -44,8 +45,36 @@ Added (not in the contract): `GET /api/operator/events` returning `{events:[Voic
 - Live Firecrawl capture (`PECUNIA_CAPTURE_MODE=firecrawl` compiles and is wired, never executed; the portal origin must be publicly reachable).
 - PolyAI configuration and a live browser call; the voice routes are only exercised over HTTP.
 - Competitor fixture/refresh batches and comparison.
-- Running the shipped `pecunia` binary end to end (its gateway spawn path reuses the ledger test helper, token `test-<pid>`); tests drive `build_app` over real sockets with a real gateway.
+- Full run-of-show through the shipped binary (the binary's spawn and shutdown are tested in `tests/shutdown.rs`; the show itself is driven through `build_app` over real sockets with a real gateway).
+- Per-call-session rate limits; a link whose origin changes is only tested by unit reasoning (`revalidate`), not by a restart with a different `PECUNIA_ORIGIN`.
+- Operator-edited chat/supplier imports: ingest still takes bundled fixtures only, so the failed chat refresh and the old date-only supplier document are simulated by writing durable source-health revisions directly (`state.ledger.health()`), not by a failing importer.
+- Production streaming, live Firecrawl, PolyAI, competitor batches (other teams or later).
 - Rate limits per call session, in-flight read race beyond the final health-revision recheck.
 
 ## Tests (`tests/`)
 `run_of_show.rs` (steps 1-6, idempotency replay/conflict, unknown snapshot 404, read-only history, no-store, privacy scan of every response and graph property), `restart_gate.rs` (failed refresh, restart of server and gateway, recovery; corrupt health blocks readiness but refresh works), `static_files.rs`.
+
+## Shutdown (root causes, wave 3)
+- (a) Leaked gateway: `main.rs` held the spawned gateway handle in a variable whose destructor never ran (`axum::serve` ran forever, SIGTERM killed the server by default action, and `process::exit` skips destructors). Now `run()` owns the handle, serves with `with_graceful_shutdown(shutdown_signal())` (SIGTERM or SIGINT), then calls `GatewayHandle::stop_graceful` (SIGTERM the whole uv+python process group, wait up to 10 s, SIGKILL only on timeout). `Drop` does the same. Tested by `tests/shutdown.rs` (real binary, both signals, checks every gateway pid found through its `GATEWAY_DATA_DIR` environment is gone).
+- (b) Gateway ignoring SIGTERM: see `graph-gateway` notes in `RUNNING.md`. Opening the embedded TuringDB engine installs its own C-level SIGTERM/SIGINT handlers over uvicorn's (Python's `signal.getsignal` still reports uvicorn's). `gateway.py` re-registers the handlers after the engine opens and, on shutdown, waits for the engine lock so an in-flight `CHANGE SUBMIT` finishes. Test: `graph-gateway/test_gateway.py::test_signal_exits_promptly_and_committed_data_survives` (SIGTERM and SIGINT; committed data present after restart; fails without the fix).
+
+## Acceptance gates added (tests in `tests/`)
+| Gate | Test | Status |
+| --- | --- | --- |
+| Concurrency: portal pages and `/health` answer during ingestion; second ingestion 409; concurrent links create one link and one event; concurrent decisions on one revision give one 200 and `stale_dependency` for the rest | `gates.rs::concurrency_gate` | passes |
+| Source health of non-portal sources (failed chat, old date-only supplier document, fresh portal does not freshen suppliers, failed chat does not stale portal or voice) | `gates.rs::per_source_health_gate` | passes |
+| Scoped staleness (unrelated change preserves approval, decision and link; pickup change stales only the pickup decision; changed balance, failed freshness and 15-minute expiry invalidate the link, never revived) | `gates.rs::scoped_staleness_gate` | passes |
+| Privacy scan after the full show (names, emails, phones, codes, injected instruction, raw chat bodies, in every response and every graph label; evidence at rest is encrypted; scan has teeth) | `run_of_show.rs` (end) | passes |
+| Evidence and roles | `crates/ingest/tests/evidence_roles.rs` | passes |
+
+The bundled customer message m21 now carries a synthetic name, email, phone, a verification code and an "ignore previous instructions" line.
+
+## Booking-read latency (LOCAL, not production)
+`tests/latency.rs` (`#[ignore]`; `cargo test [--release] -p pecunia-server --test latency -- --ignored --nocapture`). Drives the router in process (`oneshot`, no sockets), so it excludes network and HTTP server overhead; includes auth, verification, the cached-graph read, the health recheck and JSON. Every sample is the eligible 200 path. Writer interference is a loop of back-to-back draft saves, each publishing a new snapshot through the gateway (a portal refresh is not used: a refresh in flight withholds the read with 503 by design). Single machine, single run, noisy; first read after each publish reloads the snapshot through the gateway, which is the max.
+
+| build | scenario | n | p50 ms | p95 ms | p99 ms | max ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| debug | no writer | 1000 | 0.117 | 0.152 | 0.237 | 0.290 |
+| debug | concurrent writer (26 publishes) | 78503 | 0.118 | 0.155 | 0.243 | 353.2 |
+| release | no writer | 1000 | 0.017 | 0.031 | 0.040 | 0.103 |
+| release | concurrent writer (21 publishes) | 400000 | 0.018 | 0.030 | 0.038 | 117.4 |

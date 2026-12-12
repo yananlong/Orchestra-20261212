@@ -133,7 +133,9 @@ pub fn commission_for(g: &Graph, f: &OrderFacts) -> Option<CommissionResult> {
     }
     let (rref, _) = f.receipts.first().cloned()?;
     let paid_at = g.get("Payment", &format!("harbor:{rref}")).and_then(|p| s(p, "paid_at")).and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.to_utc());
-    let ctx = CommissionContext { roster: ["A1", "A2", "A3", "A4"].map(String::from).to_vec(), ..Default::default() };
+    // A chat account with no reviewed account-to-human mapping is an ambiguous identity: it cannot earn credit.
+    let ambiguous = g.all("Message").into_iter().filter(|m| m.get("mapped_staff").and_then(Value::as_bool) == Some(false)).filter_map(|m| s(m, "alias")).map(str::to_owned).collect();
+    let ctx = CommissionContext { roster: ["A1", "A2", "A3", "A4"].map(String::from).to_vec(), ambiguous_identities: ambiguous };
     Some(finance::commission_with(f, &msgs, paid_at, Some(&rref), &ctx))
 }
 
@@ -365,7 +367,7 @@ pub fn evidence_json(g: &Graph, id: &str) -> Option<Value> {
     Some(json!({
         "evidence_id": id, "source_type": s(e, "source_type"), "locator": s(e, "locator"), "source_time": s(e, "source_time"),
         "precision": s(e, "precision"), "observed_at": s(e, "observed_at"), "batch_id": s(e, "batch_id"), "extract": extract_for(g, id),
-        "lineage": s(e, "lineage"),
+        "lineage": s(e, "lineage"), "link_tier": s(e, "link_tier"),
     }))
 }
 

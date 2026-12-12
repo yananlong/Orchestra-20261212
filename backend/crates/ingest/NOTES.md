@@ -38,3 +38,10 @@ Pickup claims: Claim `harbor:4471:pickup:<ev>` with field `pickup`, date/time/ti
 | refresh | none new | none (cases are not re-emitted, so reviewed state is not reset) |
 
 `captured_at` = oldest portal acquisition lower bound (baseline/refresh only). `source_times` has `portal` (per page interval, exact flag, received_at, source_updated_at, provider settings), `chat:whatsapp`, `chat:platform`, `procurement`. `input_digest` = sha256 over kind plus sha256 of each input (portal HTML per page, bundled files); capture times are excluded, so identical content gives an identical digest.
+
+## Evidence and roles (wave 3)
+- `sources::LinkTier` (`EXACT_ORDER_LEVEL`, `SUPPORTED_PARTIAL`, `UNMATCHED`, `ADJUSTMENT_ROW`, `UNUSABLE_KEY`, `AMBIGUOUS`) and `link_tier(text)`. Stored as `link_tier` on Message and Evidence nodes and exposed as `link_tier` (and `lineage`) on evidence in the API. Only `EXACT_ORDER_LEVEL` attaches a message to an order (`order_key`, `ABOUT`); an explicit key naming no known order is downgraded to `UNMATCHED` at graph time. `explicit_order_key` returns none when two distinct keys appear.
+- Only suppliers can make pickup claims (a customer message that begins `Pickup claim:` is plain text).
+- `U<digits>` aliases are chat accounts with no account-to-human mapping: they parse as sales accounts, get `mapped_staff=false` on the Message, and the server puts them in `CommissionContext.ambiguous_identities`, so the order's commission goes to review.
+- Variant fixtures under `fixtures/variants/` (`link_tiers`, `forwarded_copy`, `date_only_quote`, `unmapped_account`, `customer_pickup_instruction`), loaded through `sources::variants`; `batches::build_chat_variant` (doc-hidden) runs parsed messages through the normal message-to-graph code for tests.
+- Bundled `platform_chat.json` m21 now carries synthetic privacy markers (name, email, phone, a verification code, an "ignore previous instructions" sentence). Message count and oracle numbers are unchanged; the text lives only in encrypted evidence.
