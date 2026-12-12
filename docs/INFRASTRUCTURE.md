@@ -44,6 +44,8 @@ The React + Vite + TypeScript front-end talks to the Modal web endpoint, which r
   - `(Order)-[:ATTRIBUTED_TO {weight, evidence_msg_ids}]->(SalesAgent)`
   - `(Invoice)-[:SETTLES]->(Order|PurchaseOrder)`
 
+**Proposed supplier-memory extension** (not in the demo scope): `Contact`, `Contract`, `RateCard`, `Terms`, `Commitment`, `Incident`, `Certification`, `Service`, `Metric` nodes, with edges such as `OFFERS`, `HAS_CONTACT`, `BOUND_BY`, `ALTERNATIVE_TO` and `SUPERSEDES`. See [Supplier memory](SUPPLIER-MEMORY.md).
+
 One query goes from a customer payment, through the order, to the supplier purchase order and its invoice — showing the margin on each order and which sales agent earns the commission.
 
 ## Sensitive-data rules
