@@ -64,4 +64,23 @@ describe('a client call on the order and case pages', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Pickup conflict, booking 4471: London Christmas Markets Walking Tour' })).toBeInTheDocument();
     expect(screen.getByText('Client call agrees with Supplier message (S1)')).toBeInTheDocument();
   });
+
+  it('lists the call as a call transcript under Evidence, beside the chat export and the portal page', async () => {
+    const evidence = [
+      { evidence_id: 'ev-1', source_type: 'portal_page', locator: '/merchant/bookings', source_time: null, precision: 'minute', observed_at: '2026-12-12T18:00:00Z', extract: '2026-12-15 09:00 Europe/London' },
+      { evidence_id: 'ev-2', source_type: 'whatsapp_message', locator: 'call-harbor-8691185b56e2:line 2', source_time: '2026-12-12T18:24:00Z', precision: 'minute', observed_at: '2026-12-12T18:25:00Z', extract: '09:30 Europe/London (no date stated)' },
+      { evidence_id: 'ev-3', source_type: 'whatsapp_message', locator: 'wa-export-2026-12:line 3', source_time: '2026-12-10T10:00:00Z', precision: 'minute', observed_at: '2026-12-12T18:00:00Z', extract: '2026-12-15 09:30 Europe/London' },
+    ];
+    vi.spyOn(api, 'review').mockResolvedValue({
+      snapshot: 's', submitted_at: null, captured_at: null, freshness: 'fresh',
+      case: { id: 'pickup-4471', kind: 'pickup_conflict', title: 'Pickup conflict, booking 4471', order_id: 'harbor-4471', booking_ref: '4471', source: '', state: 'open', next_action: '', evidence_tier: 'EXACT_ORDER_LEVEL', dependency_revision: 'r1', draft_status: null, amount_cents: null, detail: null },
+      claims: [portal, supplier, call], decision: null, evidence,
+    } as unknown as ReviewDetail);
+    render(<MemoryRouter initialEntries={['/reviews/pickup-4471']}><Routes><Route path="/reviews/:id" element={<CaseDetail />} /></Routes></MemoryRouter>);
+    const section = (await screen.findByRole('heading', { name: 'Evidence' })).closest('section')!;
+    const heads = within(section).getAllByRole('strong').map((h) => h.textContent);
+    expect(heads).toEqual(['Portal page', 'Call transcript', 'WhatsApp message']);
+    expect(within(section).getByText('· line 2')).toBeInTheDocument();
+    expect(section.textContent).not.toContain('call-harbor-');
+  });
 });

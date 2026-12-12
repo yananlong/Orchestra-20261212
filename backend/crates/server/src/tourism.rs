@@ -74,7 +74,7 @@ fn field_view(field: &str, claims: Vec<&M>, approved: Option<&Value>, decision_i
         "confirmed_value": confirmed_value,
         "confirmed_by": confirmed_by,
         "decision_id": decision_id,
-        "claims": claims.iter().map(|c| json!({
+        "claims": sides(field, claims.clone()).iter().map(|c| json!({
             "claim_id": key(c), "value": value(c), "asserted_by": s(c, "asserted_by"), "locator": s(c, "locator"),
             "evidence_ids": [evidence(c)],
         })).collect::<Vec<_>>(),
@@ -84,6 +84,13 @@ fn field_view(field: &str, claims: Vec<&M>, approved: Option<&Value>, decision_i
 
 pub fn claims_on<'a>(g: &'a Graph, okey: &str, field: &str) -> Vec<&'a M> {
     g.all("Claim").into_iter().filter(|c| s(c, "subject") == Some(okey) && s(c, "field") == Some(field)).collect()
+}
+
+/// One claim per distinct value and party. Re-reading a page states the same value again under a new
+/// evidence id; the operator sees each position once.
+pub fn sides<'a>(field: &str, claims: Vec<&'a M>) -> Vec<&'a M> {
+    let mut seen = std::collections::BTreeSet::new();
+    claims.into_iter().filter(|c| seen.insert((claim_value(c, field).to_string(), s(c, "asserted_by").unwrap_or("").to_owned()))).collect()
 }
 
 /// The booking's fields whose client confirmations disagree with the reseller's page or with each other.

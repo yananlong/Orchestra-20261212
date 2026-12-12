@@ -356,7 +356,7 @@ pub async fn decide(st: &AppState, actor: &str, idem: &str, cid: &str, body: &By
                 return Err(ApiError::bad_request());
             }
             // Every claim on the confirmed fields must be cited: the decision is made with all sides in view.
-            let needed: BTreeSet<String> = conflicted.iter().flat_map(|f| tourism::claims_on(&g, &okey, f)).filter_map(|c| s(c, "evidence_id").map(str::to_owned)).collect();
+            let needed: BTreeSet<String> = conflicted.iter().flat_map(|f| tourism::sides(f, tourism::claims_on(&g, &okey, f))).filter_map(|c| s(c, "evidence_id").map(str::to_owned)).collect();
             if !needed.is_subset(&ev.iter().cloned().collect()) {
                 return Err(ApiError::bad_request());
             }

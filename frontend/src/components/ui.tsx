@@ -3,6 +3,7 @@ import { Link, useInRouterContext, useLocation } from 'react-router-dom';
 import { MOCK, NOT_FOUND_TEXT, describeError, isNotFound, isStale, isWriteFailure } from '../api/client';
 import type { Envelope, Evidence, Freshness, SourceHealth } from '../api/types';
 import { formatMoney, formatTime, isReadOnly, friendlyTime, friendlyTimeAt, humanize, shortHash, tierHelp, tierText } from '../lib/format';
+import { KIND_LABEL, shortWhere, sourceKind } from '../lib/provenance';
 
 export function Money({ cents, label }: { cents: number | null | undefined; label?: string }) {
   const unknown = cents === null || cents === undefined;
@@ -160,10 +161,16 @@ export function EvidenceList({ items }: { items: Evidence[] }) {
 function EvidenceItem({ e }: { e: Evidence }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const kind = sourceKind({ source_type: e.source_type, locator: e.locator });
   return (
     <li>
       <div className="evidence-head">
-        <strong>{humanize(e.source_type).replace(/^Whatsapp/, 'WhatsApp')}</strong> <span className="muted">· {e.locator}</span>
+        {/* A call transcript is stored as a message source; name it for what it is and keep its internal reference out of the heading. */}
+        {kind === 'call' ? (
+          <><strong>{KIND_LABEL.call}</strong> <span className="muted">· {shortWhere(e.locator) ?? 'transcript'}</span></>
+        ) : (
+          <><strong>{humanize(e.source_type).replace(/^Whatsapp/, 'WhatsApp')}</strong> <span className="muted">· {e.locator}</span></>
+        )}
       </div>
       <div className="muted">
         Seen {friendlyTime(e.observed_at)}

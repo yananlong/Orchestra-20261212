@@ -372,8 +372,10 @@ pub fn decision_json(g: &Graph, d: &M) -> Value {
         o.insert("membership".into(), json!({"counted": list(d, "counted"), "excluded": list(d, "excluded")}));
     }
     if s(d, "kind") == Some("tour_confirmation_resolution") {
-        let fields: Vec<Value> = list(d, "confirmed_fields").iter().map(|f| json!(f)).collect();
+        let fields = list(d, "confirmed_fields");
+        let values: serde_json::Map<String, Value> = fields.iter().filter_map(|f| s(d, &format!("confirmed_{f}")).and_then(|v| serde_json::from_str(v).ok()).map(|v| (f.clone(), v))).collect();
         o.insert("confirmed_fields".into(), json!(fields));
+        o.insert("confirmations".into(), Value::Object(values));
     }
     if s(d, "kind") == Some("identity_mapping") {
         o.insert("line_id".into(), json!(s(d, "line_id")));
@@ -408,7 +410,11 @@ pub fn extract_for(g: &Graph, ev: &str) -> Option<String> {
 
 pub fn claim_value(c: &M) -> String {
     match s(c, "field") {
-        Some("pickup") => format!("{} {} {}", s(c, "date").unwrap_or("?"), s(c, "time").unwrap_or("?"), s(c, "timezone").unwrap_or("?")),
+        Some("pickup") => {
+            let stated = ["date", "time", "timezone"].iter().filter_map(|k| s(c, k)).filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" ");
+            let unstated = [("date", "date"), ("time", "time")].iter().filter(|(k, _)| s(c, k).is_none_or(str::is_empty)).map(|(_, name)| format!("no {name} stated")).collect::<Vec<_>>();
+            if unstated.is_empty() { stated } else { format!("{stated} ({})", unstated.join(", ")) }
+        }
         Some("identity_mapping") => format!("{} refers to {} / {}", s(c, "source_ref").unwrap_or("?"), s(c, "claimed_po_ref").unwrap_or("?"), s(c, "claimed_order_key").unwrap_or("?")),
         Some("source_unit_meaning") => format!("From {}: one {} means {}", s(c, "effective_from").unwrap_or("?"), s(c, "unit").unwrap_or("unit"), s(c, "meaning").unwrap_or("?")),
         Some("unit_quantity") => format!(

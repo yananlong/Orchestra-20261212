@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import type {
-  Candidate, Claim, Classification, ClassificationItem, DecisionBody, DecisionRecord, Draft, Evidence, GroupedBill, ReviewCaseSummary,
+  Candidate, Claim, Classification, ClassificationItem, DecisionBody, DecisionRecord, Draft, Evidence, GroupedBill, ReviewCaseSummary, TourConfirmation,
 } from '../api/types';
 import {
   ROW_CHOICES, UNIT_OPTIONS, UNIT_QUESTION, allocationStatus, candidateOrder, choiceOfClass, classesFromChoices, classifyEffect, clockTime, costLine,
@@ -10,6 +10,7 @@ import {
 } from '../lib/decisions';
 import { claimWhen, formatMoney, friendlyTime, humanize, parseEuroToCents } from '../lib/format';
 import { useAction, type ActionState } from '../lib/hooks';
+import { fieldTitle } from '../lib/provenance';
 import { ErrorNote, EvidenceChecks, Field, StatusPill } from './ui';
 
 /**
@@ -317,6 +318,132 @@ export function PickupForm({
       ) : (
         <ConfirmStep label="Confirm pickup time" title={`Confirm the pickup as ${when}?`} confirmLabel="Confirm pickup time" busyLabel="Saving…" busy={act.busy} onBack={back.goBack} replaces={replaces}>
           <p>{chosen ? `This follows the ${chosen.source_label}.` : 'This is a time you entered yourself.'} Both claims were reviewed, and both stay on record.</p>
+        </ConfirmStep>
+      )}
+      <ErrorNote error={act.error} onRetry={reopen} />
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------- tour confirmation
+const claimText = (c: Claim): string => (c.date || c.time ? claimWhen(c) : c.value ?? 'Unknown');
+
+/**
+ * Decision form for a tour booking whose client confirmation differs from the reseller's page. For
+ * every conflicted detail the reader picks one of the claims on screen, or enters a pickup time.
+ */
+export function TourConfirmationForm({
+  caseId, fields, claims, dependencyRevision, readOnly, onDone, onReload, replaces,
+}: {
+  caseId: string; fields: string[]; claims: Claim[]; dependencyRevision: string; readOnly: boolean; onDone: () => void;
+  onReload?: () => void; replaces?: DecisionRecord | null;
+}) {
+  // Per field: the chosen claim's id, or "other" for a pickup time the reader enters.
+  const [choices, setChoices] = useState<Record<string, string>>({});
+  const [date, setDate] = useState('');
+  const [time, setTime] = useState('');
+  const [tz, setTz] = useState('Europe/London');
+  const [note, setNote] = useState('');
+  const [step, setStep] = useState<'choose' | 'confirm'>('choose');
+  const [lost, setLost] = useState(false);
+  const act = useAction();
+  const [done, setDone] = useState<DecisionRecord | null>(null);
+  const back = useBackToReview(() => setStep('choose'));
+  const { reopen, updatedText } = useReopen(act, () => setStep('choose'), onReload);
+  const claimsOf = (f: string) => claims.filter((c) => c.field === f);
+  // If the evidence is re-read and a chosen claim is gone, that choice starts again.
+  useEffect(() => {
+    const gone = Object.entries(choices).filter(([, id]) => id !== 'other' && !claims.some((c) => c.claim_id === id));
+    if (!gone.length) return;
+    const next = { ...choices };
+    for (const [f] of gone) delete next[f];
+    setChoices(next);
+    setStep('choose');
+    setLost(true);
+  }, [claims, choices]);
+  const chosenText = (f: string): string => {
+    const pick = choices[f];
+    if (pick === 'other') return claimWhen({ date, time, timezone: tz });
+    const chosen = claims.find((c) => c.claim_id === pick);
+    return chosen ? claimText(chosen) : 'Unknown';
+  };
+  const confirmations: TourConfirmation[] = fields.flatMap((f): TourConfirmation[] => {
+    const pick = choices[f];
+    if (!pick) return [];
+    return pick === 'other' ? [{ choice: 'other_time', field: f, date, time, timezone: tz }] : [{ choice: 'claim', field: f, claim_id: pick }];
+  });
+  const otherTime = confirmations.some((c) => c.choice === 'other_time');
+  const valid = fields.length > 0 && fields.every((f) => choices[f]) && (!otherTime || !!(date && time && tz));
+  // Every claim on the conflicted details is cited: the decision is made with all sides in view.
+  const cited = [...new Set(fields.flatMap((f) => claimsOf(f).flatMap((c) => c.evidence_ids)))];
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!valid || step !== 'confirm') return;
+    const rationale = note.trim() || fields.map((f) => (choices[f] === 'other'
+      ? `Entered the ${fieldTitle(f).toLowerCase()} after reviewing every claim.`
+      : `Chose the ${claims.find((c) => c.claim_id === choices[f])?.source_label ?? 'chosen'} value for the ${fieldTitle(f).toLowerCase()} after reviewing every claim.`)).join(' ');
+    const body: DecisionBody = { kind: 'tour_confirmation_resolution', confirmations, evidence_ids: cited, rationale, dependency_revision: dependencyRevision };
+    const r = await act.run(() => api.decide(caseId, body));
+    if (r) { setDone(r); onDone(); }
+  }
+  if (readOnly) return null; // the page's context bar already says this view is read-only
+  if (done) {
+    return (
+      <div aria-labelledby="tour-conf-h">
+        <h3 id="tour-conf-h">Booking details confirmed</h3>
+        <p className="note note-ok"><strong>Saved to the booking.</strong> {decisionSummary(done)}</p>
+        <DecisionResult key={done.decision_id} d={done} caseId={caseId} />
+      </div>
+    );
+  }
+  const statusText = [updatedText, lost ? 'A value you chose is no longer one of the claims on record, so that choice starts again.' : ''].filter(Boolean).join(' ');
+  return (
+    <form onSubmit={submit} aria-labelledby="tour-conf-h">
+      <h3 id="tour-conf-h">Which details are right for this booking?</h3>
+      <p className="muted">Until you decide, these details stay unconfirmed on the booking. Confirm them with the client, then choose what the booking should say. Every claim stays on record.</p>
+      <LiveNote text={statusText} />
+      {step === 'choose' || !valid ? (
+        <>
+          {fields.map((f) => (
+            <fieldset className="choices" key={f}>
+              <legend>{fieldTitle(f)}</legend>
+              {claimsOf(f).map((c) => (
+                <label key={c.claim_id} className="choice">
+                  <input type="radio" name={`tour-choice-${f}`} value={c.claim_id} checked={choices[f] === c.claim_id} onChange={() => { setChoices({ ...choices, [f]: c.claim_id }); setLost(false); }} />
+                  <span><strong>{claimText(c)}</strong><span className="muted"> · {c.source_label}</span></span>
+                </label>
+              ))}
+              {f === 'pickup' ? (
+                <label className="choice">
+                  <input type="radio" name={`tour-choice-${f}`} value="other" checked={choices[f] === 'other'} onChange={() => { setChoices({ ...choices, [f]: 'other' }); setLost(false); }} />
+                  <span><strong>A different time</strong></span>
+                </label>
+              ) : null}
+            </fieldset>
+          ))}
+          {otherTime ? (
+            <div className="form-row">
+              <Field label="Date">{(id) => <input id={id} type="date" value={date} onChange={(e) => setDate(e.target.value)} required />}</Field>
+              <Field label="Time">{(id) => <input id={id} type="time" value={time} onChange={(e) => setTime(e.target.value)} required />}</Field>
+              <Field label="Timezone" hint="The place where the pickup happens. London time is Europe/London.">
+                {(id) => (
+                  <select id={id} value={tz} onChange={(e) => setTz(e.target.value)} required>
+                    {zoneOptions(tz).map((z) => <option key={z.value} value={z.value}>{z.label}</option>)}
+                  </select>
+                )}
+              </Field>
+            </div>
+          ) : null}
+          <Field label="Note (optional)">{(id) => <textarea id={id} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
+          {!valid ? <p className="muted">Choose a value for each detail to continue.</p> : null}
+          <button type="button" className="primary" ref={back.reviewRef} disabled={!valid} onClick={() => setStep('confirm')}>Review your choice</button>
+        </>
+      ) : (
+        <ConfirmStep label="Confirm booking details" title="Confirm these details on the booking?" confirmLabel="Confirm booking details" busyLabel="Saving…" busy={act.busy} onBack={back.goBack} replaces={replaces}>
+          <ul>
+            {fields.map((f) => <li key={f}><strong>{fieldTitle(f)}:</strong> {chosenText(f)}</li>)}
+          </ul>
+          <p>Every claim on these details was reviewed, and all of them stay on record.</p>
         </ConfirmStep>
       )}
       <ErrorNote error={act.error} onRetry={reopen} />

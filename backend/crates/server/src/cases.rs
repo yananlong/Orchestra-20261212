@@ -233,10 +233,10 @@ pub fn case_detail(g: &Graph, c: &M) -> Value {
             let decision = tourism::current_decision(g, &okey);
             let fields = tourism::conflicted_fields(g, &okey);
             for f in &fields {
-                let mut sides = tourism::claims_on(g, &okey, f);
-                // The reseller's own value first.
-                sides.sort_by_key(|c| s(c, "asserted_by") != Some("reseller"));
-                for cl in sides {
+                // The reseller's own value first, and each position once.
+                let mut all_sides = tourism::claims_on(g, &okey, f);
+                all_sides.sort_by_key(|c| s(c, "asserted_by") != Some("reseller"));
+                for cl in tourism::sides(f, all_sides) {
                     let ev = s(cl, "evidence_id").unwrap_or("").to_owned();
                     let value = tourism::claim_value(cl, f).to_string();
                     let approved = decision.and_then(|d| tourism::confirmed_value(d, f)).is_some_and(|v| v.to_string() == value);
