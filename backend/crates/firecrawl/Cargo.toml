@@ -21,6 +21,8 @@ hex.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+# Tests of a rate-limited scrape wait on the runtime's paused clock.
+tokio = { workspace = true, features = ["test-util"] }
 
 # Integration tests against a local mock of the Firecrawl API. Each needs the
 # test-only client constructor, so a plain `cargo test -p pecunia-firecrawl`

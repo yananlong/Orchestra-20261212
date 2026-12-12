@@ -170,7 +170,7 @@ async fn a_page_that_answers_500_fails_the_capture_before_any_later_page() {
         let (mock, client, origin) = setup(pages).await;
 
         let err = capture_portal(&client, &origin).await.expect_err("a failing page fails the capture");
-        assert_eq!(err.code, "page_unavailable", "{failing}");
+        assert_eq!(err.code, "portal_unavailable", "{failing}");
         assert_eq!(err.detail, "source page returned HTTP 500");
         assert_eq!(mock.scrape_paths(), requested, "no page after the failing one is requested");
     }

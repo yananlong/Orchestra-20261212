@@ -195,12 +195,17 @@ pub fn build_page_capture(path: &str, response: ScrapeResponse) -> Result<PageCa
     })
 }
 
-/// Rule 7: cross-page agreement, for pages in [`PORTAL_PATHS`] order. Exactly
-/// three pages, one per path; one origin; the same `(platform, order_ref)`
-/// keys on every page; no booking paid above its order's total; and every
-/// settled order's net settlement plus actual fee equal to its booking's
-/// `received_cents`. A row without its identity or without a required amount
-/// is rejected, never exempted from the rule that needs it.
+/// Each page's own records (see [`validate_page`]), then rule 7: cross-page
+/// agreement, for pages in [`PORTAL_PATHS`] order. Exactly three pages, one
+/// per path; one origin; the same `(platform, order_ref)` keys on every page;
+/// no booking paid above its order's total; and every settled order's net
+/// settlement plus actual fee equal to its booking's `received_cents`. A row
+/// without its identity or without a required amount is rejected, never
+/// exempted from the rule that needs it. A booking without a `received_cents`
+/// takes part in no money rule and never satisfies a settled order.
+///
+/// The per-page rules run on the records a capture holds, whichever adapter
+/// produced it, so a simulated or replayed capture is held to them as well.
 pub fn validate_portal(pages: &[PageCapture]) -> Result<(), CaptureError> {
     if pages.len() != PORTAL_PATHS.len() {
         return Err(capture_err("invalid_capture", "a capture must hold exactly the three portal pages"));
@@ -220,6 +225,9 @@ pub fn validate_portal(pages: &[PageCapture]) -> Result<(), CaptureError> {
         if url.path() != page.path {
             return Err(capture_err("unexpected_final_url", "a final URL does not end at its own page's path"));
         }
+    }
+    for page in pages {
+        validate_page(page)?;
     }
 
     // The path check above fixed the order: orders, bookings, settlements.
@@ -243,12 +251,13 @@ pub fn validate_portal(pages: &[PageCapture]) -> Result<(), CaptureError> {
     for record in bookings {
         let key = order_key(record)
             .ok_or_else(|| capture_err("missing_identifier", "the bookings page has a row without a platform and order_ref"))?;
-        let received = cell_cents(record, "received_cents")
-            .ok_or_else(|| capture_err("missing_required_amount", "the bookings page has a row without received_cents"))?;
         let total = totals
             .get(&key)
             .copied()
             .ok_or_else(|| capture_err("cross_page_mismatch", "a booking has no order on the orders page"))?;
+        // A booking without a received amount is left out of `paid`, so a
+        // settled order that needs it fails the settlement check below.
+        let Some(received) = cents_cell(record, "received_cents")? else { continue };
         if received > total {
             return Err(capture_err("overpaid", "a booking's received_cents exceeds its order's total_cents"));
         }
@@ -265,6 +274,37 @@ pub fn validate_portal(pages: &[PageCapture]) -> Result<(), CaptureError> {
         let settled = fee.zip(net).and_then(|(fee, net)| fee.checked_add(net));
         if settled != paid.get(&key).copied() {
             return Err(capture_err("settlement_mismatch", "a settled order's net settlement plus actual fee differs from its booking's received_cents"));
+        }
+    }
+    Ok(())
+}
+
+/// Rules 1, 4, 5, 6 and 8 for one captured page's own records, whichever
+/// adapter produced it: the row count, the identifiers, the vocabulary, the
+/// money, and no negative or malformed amount. The orders page also shows
+/// exactly one reference offer with an `offer_id`, an integer `price_cents`
+/// and the EUR currency.
+pub fn validate_page(page: &PageCapture) -> Result<(), CaptureError> {
+    let columns = columns_for(&page.path).ok_or_else(|| capture_err("invalid_capture", format!("{} is not a portal page", page.path)))?;
+    if page.records.len() != EXPECTED_ROWS {
+        return Err(capture_err("unexpected_row_count", format!("{} shows {} rows, expected {EXPECTED_ROWS}", page.path, page.records.len())));
+    }
+    check_identifiers(columns, &page.records)?;
+    check_vocabulary(columns, &page.records)?;
+    check_money(columns, &page.records)?;
+    for (index, record) in page.records.iter().enumerate() {
+        for column in columns.iter().filter(|column| column.ends_with("_cents")) {
+            if cents_cell(record, column)?.is_some_and(|cents| cents < 0) {
+                return Err(capture_err("negative_amount", format!("row {index} shows a negative {column}")));
+            }
+        }
+    }
+    if columns == ORDERS_COLUMNS {
+        let [offer] = page.reference_offers.as_slice() else {
+            return Err(capture_err("missing_reference_offers", "the orders page must show exactly one reference offer"));
+        };
+        if cell_text(offer, "offer_id").is_none() || cell_cents(offer, "price_cents").is_none() || cell_text(offer, "currency") != Some(CURRENCY) {
+            return Err(capture_err("invalid_reference_offer", "the reference offer lacks an offer_id, an integer price_cents or the EUR currency"));
         }
     }
     Ok(())
@@ -324,6 +364,17 @@ fn cell_text<'a>(record: &'a Map<String, Value>, column: &str) -> Option<&'a str
 /// Integer cents of a record's column.
 fn cell_cents(record: &Map<String, Value>, column: &str) -> Option<i64> {
     record.get(column).and_then(Value::as_i64)
+}
+
+/// Integer cents of a record's column: `None` when the cell is absent or
+/// null, and an error when it holds anything other than an integer.
+fn cents_cell(record: &Map<String, Value>, column: &str) -> Result<Option<i64>, CaptureError> {
+    let not_integer = || capture_err("invalid_amount", format!("{column} is not an integer number of cents"));
+    match record.get(column) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => number.as_i64().map(Some).ok_or_else(not_integer),
+        Some(_) => Err(not_integer()),
+    }
 }
 
 /// `(platform, order_ref)` of a record, when both are non-empty strings.
@@ -444,11 +495,12 @@ fn check_vocabulary(columns: &[&str], records: &[Map<String, Value>]) -> Result<
     Ok(())
 }
 
-/// Rules 5 and 6. `total_cents` and `received_cents` are required, an explicit
-/// zero included. A positive receipt needs both `payment_ref` and `paid_at`, an
-/// explicit zero needs neither, and a `payment_ref` belongs to one booking. A
-/// settled row shows `actual_fee_cents` and `net_settlement_cents`; a pending
-/// row shows neither.
+/// Rules 5 and 6. `total_cents` is required, an explicit zero included. A
+/// `received_cents` that is absent stays null and takes part in no rule; one
+/// that is present is an integer, an explicit zero included. A positive
+/// amount needs both `payment_ref` and `paid_at`; an explicit zero needs
+/// neither; and a `payment_ref` belongs to one booking. A settled row shows
+/// `actual_fee_cents` and `net_settlement_cents`; a pending row shows neither.
 fn check_money(columns: &[&str], records: &[Map<String, Value>]) -> Result<(), CaptureError> {
     let has = |column: &str| columns.contains(&column);
     for (index, record) in records.iter().enumerate() {
@@ -456,17 +508,25 @@ fn check_money(columns: &[&str], records: &[Map<String, Value>]) -> Result<(), C
             return Err(capture_err("missing_required_amount", format!("row {index} shows no total_cents")));
         }
         if has("received_cents") {
-            let Some(received) = cell_cents(record, "received_cents") else {
-                return Err(capture_err("missing_required_amount", format!("row {index} shows no received_cents")));
-            };
+            let received = cents_cell(record, "received_cents")?;
             let receipt = cell_text(record, "payment_ref");
             let paid_at = cell_text(record, "paid_at");
-            if received > 0 {
-                if receipt.is_none() || paid_at.is_none() {
-                    return Err(capture_err("receipt_missing", format!("row {index} received a positive amount without a payment_ref and paid_at")));
+            match received {
+                Some(received) if received > 0 => {
+                    if receipt.is_none() || paid_at.is_none() {
+                        return Err(capture_err("receipt_missing", format!("row {index} received a positive amount without a payment_ref and paid_at")));
+                    }
                 }
-            } else if receipt.is_some() || paid_at.is_some() {
-                return Err(capture_err("unexpected_receipt", format!("row {index} shows a receipt without a positive amount")));
+                Some(_) => {
+                    if receipt.is_some() || paid_at.is_some() {
+                        return Err(capture_err("unexpected_receipt", format!("row {index} shows a receipt without a positive amount")));
+                    }
+                }
+                None => {
+                    if receipt.is_some() {
+                        return Err(capture_err("unexpected_receipt", format!("row {index} shows a receipt without a received amount")));
+                    }
+                }
             }
         }
         if has("settlement_status") {
@@ -1122,9 +1182,11 @@ mod tests {
 
     #[test]
     fn required_amounts_and_receipts_are_enforced_per_booking() {
+        // A booking without a received amount keeps it null: that is neither
+        // zero nor an error.
         let mut rows = bookings_rows();
         rows[3][8].1 = "unknown".to_owned();
-        assert_eq!(code_of(bookings_page(&rows, None)), "missing_required_amount");
+        bookings_page(&rows, None).expect("a booking without a received amount is captured");
         let mut rows = orders_rows();
         rows[0][4].1 = "unknown".to_owned();
         assert_eq!(code_of(orders_page(&rows, Some(&offers_rows()), None)), "missing_required_amount");
@@ -1390,10 +1452,20 @@ mod tests {
         assert_eq!(validation_code(validate_portal(&pages)), "missing_required_amount");
         assert_eq!(validation_code(validate_portal_by_path(&pages.iter().map(|page| (page.path.clone(), page.clone())).collect())), "missing_required_amount");
 
-        // A booking without its received amount cannot be compared at all.
+        // A booking without its received amount is not compared, and never
+        // satisfies a settled order. A receipt without an amount contradicts
+        // the page.
+        let mut pages = valid_pages();
+        pages[1].records[3]["received_cents"] = Value::Null;
+        validate_portal(&pages).expect("a booking without a received amount and without a receipt is valid");
         let mut pages = valid_pages();
         pages[1].records[0]["received_cents"] = Value::Null;
-        assert_eq!(validation_code(validate_portal(&pages)), "missing_required_amount");
+        assert_eq!(validation_code(validate_portal(&pages)), "unexpected_receipt");
+        let mut pages = valid_pages();
+        pages[1].records[1]["received_cents"] = Value::Null;
+        pages[1].records[1]["payment_ref"] = Value::Null;
+        pages[1].records[1]["paid_at"] = Value::Null;
+        assert_eq!(validation_code(validate_portal(&pages)), "settlement_mismatch");
 
         // Rows without an identity agree on nothing, even when every page omits it.
         let mut pages = valid_pages();
@@ -1509,5 +1581,31 @@ mod tests {
         for bad in ["merchant/orders", "/merchant/orders?x=1", "/merchant/orders#top", "", "/merchant/../orders", "/merchant/./orders", "/merchant/orders/.."] {
             assert_eq!(origin.page_url(bad).unwrap_err().code, "invalid_target", "{bad}");
         }
+    }
+
+    #[test]
+    fn the_per_page_rules_run_on_records_whatever_produced_them() {
+        validate_portal(&valid_pages()).expect("the fixture rows satisfy every per-page rule");
+        let bad = |path: usize, column: &str, value: Value| {
+            let mut pages = valid_pages();
+            pages[path].records[2][column] = value;
+            validation_code(validate_portal(&pages))
+        };
+        assert_eq!(bad(1, "booking_ref", Value::Null), "missing_identifier");
+        assert_eq!(bad(1, "currency", Value::String("USD".to_owned())), "unexpected_currency");
+        assert_eq!(bad(1, "booking_status", Value::String("paid".to_owned())), "unexpected_vocabulary");
+        assert_eq!(bad(0, "total_cents", Value::Null), "missing_required_amount");
+        assert_eq!(bad(0, "expected_fee_cents", Value::from(-1)), "negative_amount");
+        assert_eq!(bad(1, "received_cents", Value::String("900.00".to_owned())), "invalid_amount");
+
+        let mut pages = valid_pages();
+        pages[2].records.pop();
+        assert_eq!(validation_code(validate_portal(&pages)), "unexpected_row_count");
+        let mut pages = valid_pages();
+        pages[0].records[1]["order_ref"] = pages[0].records[0]["order_ref"].clone();
+        assert_eq!(validation_code(validate_portal(&pages)), "duplicate_reference");
+        let mut pages = valid_pages();
+        pages[0].reference_offers.clear();
+        assert_eq!(validation_code(validate_portal(&pages)), "missing_reference_offers");
     }
 }

@@ -150,7 +150,7 @@ async fn a_listing_that_fails_to_scrape_is_reported_without_failing_the_source()
 
     let capture = capture_source(&client, &source(2)).await;
 
-    assert_eq!(reasons(&capture.outcome), ["page_unavailable"], "{:?}", capture.outcome);
+    assert_eq!(reasons(&capture.outcome), ["portal_unavailable"], "{:?}", capture.outcome);
     let SourceOutcome::Captured { offers, .. } = &capture.outcome else {
         panic!("one failing listing does not fail the source: {:?}", capture.outcome);
     };
@@ -202,7 +202,7 @@ async fn a_failed_source_never_yields_an_invented_offer() {
     assert_eq!(capture.source_id, SOURCE_ID);
     assert_eq!(
         capture.outcome,
-        SourceOutcome::Failed { code: "source_failed".to_owned(), detail: "crawl did not complete".to_owned() }
+        SourceOutcome::Failed { code: "provider_failed".to_owned(), detail: "crawl did not complete".to_owned() }
     );
     // Nothing was scraped, and the serialised result carries no offer.
     assert_eq!(mock.scrapes().len(), 0);

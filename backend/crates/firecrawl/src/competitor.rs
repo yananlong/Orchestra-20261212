@@ -848,7 +848,7 @@ mod tests {
         let (observed, _) = verify(json!([offer()]));
         let captured = SourceCapture {
             source_id: "marketplace-a".to_owned(),
-            outcome: SourceOutcome::Captured { offers: observed, rejected: vec![reject("page_unavailable")] },
+            outcome: SourceOutcome::Captured { offers: observed, rejected: vec![reject("portal_unavailable")] },
         };
         let value = serde_json::to_value(&captured).unwrap();
         assert_eq!(
@@ -856,7 +856,7 @@ mod tests {
             json!({
                 "source_id": "marketplace-a",
                 "outcome": "captured",
-                "rejected": [{ "reason": "page_unavailable" }],
+                "rejected": [{ "reason": "portal_unavailable" }],
                 "offers": [{
                     "source_id": "marketplace-a",
                     "offer_ref": "MKT-7781",
@@ -886,14 +886,14 @@ mod tests {
 
         let failed = SourceCapture {
             source_id: "reseller-b".to_owned(),
-            outcome: SourceOutcome::Failed { code: "source_unavailable".to_owned(), detail: "capture provider could not be reached".to_owned() },
+            outcome: SourceOutcome::Failed { code: "provider_unavailable".to_owned(), detail: "capture provider could not be reached".to_owned() },
         };
         assert_eq!(
             serde_json::to_value(&failed).unwrap(),
             json!({
                 "source_id": "reseller-b",
                 "outcome": "failed",
-                "code": "source_unavailable",
+                "code": "provider_unavailable",
                 "detail": "capture provider could not be reached",
             })
         );

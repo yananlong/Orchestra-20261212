@@ -14,13 +14,14 @@
 // Each test binary includes this module and uses only part of it.
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::{Path, State};
-use axum::http::{header::AUTHORIZATION, HeaderMap, StatusCode};
+use axum::extract::{OriginalUri, Path, State};
+use axum::http::header::{AUTHORIZATION, HeaderName, HeaderValue};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -97,6 +98,8 @@ pub struct CannedPage {
     /// A verbatim answer with HTTP `raw_status`, served instead of the wrapped page.
     pub raw: Option<RawAnswer>,
     pub raw_status: u16,
+    /// Headers sent with the raw answer.
+    pub raw_headers: Vec<(String, String)>,
 }
 
 impl Default for CannedPage {
@@ -111,6 +114,7 @@ impl Default for CannedPage {
             cache_state: Some("miss".to_owned()),
             raw: None,
             raw_status: 200,
+            raw_headers: Vec::new(),
         }
     }
 }
@@ -152,6 +156,12 @@ impl CannedPage {
         Self { raw: Some(answer), raw_status: status, ..Self::default() }
     }
 
+    /// A header sent with the raw answer, such as `Retry-After` on a 429.
+    pub fn with_raw_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.raw_headers.push((name.into(), value.into()));
+        self
+    }
+
     /// A 200 answer without `rawHtml`.
     pub fn without_html() -> Self {
         Self::default()
@@ -167,6 +177,13 @@ pub struct CrawlPlan {
     pub status: String,
     /// `(url, statusCode)` of every discovered page, in crawl order.
     pub pages: Vec<(String, u16)>,
+    /// Pages per status response when the result is served in parts: every
+    /// response but the last then names the URL of the next part in `next`.
+    /// `None` serves every page in one response.
+    pub page_size: Option<usize>,
+    /// A verbatim JSON body answered to every status request, instead of the
+    /// plan's status and pages.
+    pub raw_status: Option<Value>,
 }
 
 impl CrawlPlan {
@@ -176,6 +193,8 @@ impl CrawlPlan {
             id: "crawl-mock-1".to_owned(),
             status: "completed".to_owned(),
             pages: pages.iter().map(|(url, status)| ((*url).to_owned(), *status)).collect(),
+            page_size: None,
+            raw_status: None,
         }
     }
 
@@ -191,6 +210,29 @@ impl CrawlPlan {
         self.id = id.into();
         self
     }
+
+    /// A completed crawl whose result is served `page_size` pages at a time.
+    pub fn in_pages_of(mut self, page_size: usize) -> Self {
+        self.page_size = Some(page_size);
+        self
+    }
+
+    /// A crawl whose every status request is answered with `status`, a JSON
+    /// body outside the shape the mock builds.
+    pub fn with_status_answer(mut self, status: Value) -> Self {
+        self.raw_status = Some(status);
+        self
+    }
+}
+
+/// One received `GET /v2/crawl/{id}` request, for the status or for a next
+/// part of the result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrawlRecord {
+    /// Path and query of the request, such as `/v2/crawl/crawl-mock-1?skip=2`.
+    pub target: String,
+    /// The `Authorization` header as sent, when there was one.
+    pub authorization: Option<String>,
 }
 
 impl Default for CrawlPlan {
@@ -210,12 +252,29 @@ pub struct ScrapeRecord {
 
 #[derive(Debug, Default)]
 struct MockState {
+    /// Base URL of the mock, which its `next` URLs are built on.
+    api_base: String,
     /// The `Authorization` header value every route requires.
     expected_authorization: String,
     pages: HashMap<String, CannedPage>,
+    /// Answers to successive scrape requests, in order; the last one repeats.
+    scripted: HashMap<String, VecDeque<CannedPage>>,
     crawl: CrawlPlan,
     scrapes: Vec<ScrapeRecord>,
     crawl_bodies: Vec<Value>,
+    crawl_requests: Vec<CrawlRecord>,
+}
+
+impl MockState {
+    /// The page answering a scrape of `path`: the next of its scripted
+    /// answers when there are any, else the page canned for it.
+    fn answering(&mut self, path: &str) -> CannedPage {
+        match self.scripted.get_mut(path) {
+            Some(answers) if answers.len() > 1 => answers.pop_front().unwrap_or_else(not_found_page),
+            Some(answers) => answers.front().cloned().unwrap_or_else(not_found_page),
+            None => self.pages.get(path).cloned().unwrap_or_else(not_found_page),
+        }
+    }
 }
 
 type Shared = Arc<Mutex<MockState>>;
@@ -227,11 +286,14 @@ type Shared = Arc<Mutex<MockState>>;
 ///   otherwise. It answers 400 unless the body's `maxAge` is exactly `0`, so a
 ///   scrape can only succeed when the client asked to bypass the cache. It
 ///   answers from the page canned under the path of the body's `url`, and a
-///   path without a page as a 404 page. A wrapped answer reports
-///   `metadata.cacheState: "miss"` unless the page overrides or omits it; a
-///   page with a raw answer is served verbatim, whatever its shape.
+///   path without a page as a 404 page; a path with scripted answers gets them
+///   in order. A wrapped answer reports `metadata.cacheState: "miss"` unless
+///   the page overrides or omits it; a page with a raw answer is served
+///   verbatim with its status and headers, whatever its shape.
 /// - `POST /v2/crawl` returns the plan's id and `GET /v2/crawl/{id}` its
-///   status and pages. Both require the key in the same way.
+///   status and pages, `page_size` pages at a time with the URL of the next
+///   part in `next`, or the plan's verbatim status answer. Both require the
+///   key in the same way.
 #[derive(Debug, Clone)]
 pub struct MockFirecrawl {
     /// Base URL for [`FirecrawlClient::for_tests`], such as `http://127.0.0.1:41235`.
@@ -247,6 +309,7 @@ impl MockFirecrawl {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind the mock to a loopback port");
         let address = listener.local_addr().expect("the mock's address");
         let state: Shared = Arc::new(Mutex::new(MockState {
+            api_base: format!("http://{address}"),
             expected_authorization: format!("Bearer {api_key}"),
             pages: pages.into_iter().collect(),
             ..MockState::default()
@@ -275,6 +338,18 @@ impl MockFirecrawl {
     /// Answers `plan` to every crawl from now on.
     pub fn set_crawl(&self, plan: CrawlPlan) {
         self.state.lock().expect("the mock state is not poisoned").crawl = plan;
+    }
+
+    /// Answers `answers` to successive scrape requests for `path`, in order;
+    /// the last one is repeated.
+    pub fn script(&self, path: impl Into<String>, answers: Vec<CannedPage>) {
+        self.state.lock().expect("the mock state is not poisoned").scripted.insert(path.into(), answers.into());
+    }
+
+    /// Every crawl status request received, in order: the request for the
+    /// status, then one for each next part of the result that was followed.
+    pub fn crawl_requests(&self) -> Vec<CrawlRecord> {
+        self.state.lock().expect("the mock state is not poisoned").crawl_requests.clone()
     }
 
     /// Every scrape request received, in order, including rejected ones.
@@ -307,13 +382,10 @@ impl MockFirecrawl {
 }
 
 /// Whether a recorded scrape body asked for the raw HTML format. The client
-/// encodes a format as `{"type": "rawHtml"}`; the plain string `rawHtml` is
-/// taken as the same request, since this check is about what was asked for,
-/// not about how the provider spells it.
+/// encodes a format as the object the published v2 schema lists, here
+/// `{"type": "rawHtml"}`; a plain string is not that request.
 pub fn requests_raw_html(body: &Value) -> bool {
-    body["formats"]
-        .as_array()
-        .is_some_and(|formats| formats.iter().any(|format| format.as_str() == Some("rawHtml") || format["type"] == "rawHtml"))
+    body["formats"].as_array().is_some_and(|formats| formats.iter().any(|format| *format == json!({ "type": "rawHtml" })))
 }
 
 /// Path of an absolute URL, or an empty string when it does not parse.
@@ -354,15 +426,15 @@ async fn scrape(State(state): State<Shared>, headers: HeaderMap, body: Bytes) ->
     }
     let url = body.get("url").and_then(Value::as_str).unwrap_or_default().to_owned();
     let page = {
-        let state = state.lock().expect("the mock state is not poisoned");
-        state.pages.get(&url_path(&url)).cloned().unwrap_or_else(not_found_page)
+        let mut state = state.lock().expect("the mock state is not poisoned");
+        state.answering(&url_path(&url))
     };
     if let Some(answer) = &page.raw {
-        let status = StatusCode::from_u16(page.raw_status).unwrap_or(StatusCode::OK);
-        return match answer {
-            RawAnswer::Json(value) => (status, Json(value.clone())).into_response(),
-            RawAnswer::Text(text) => (status, text.clone()).into_response(),
+        let body = match answer {
+            RawAnswer::Json(value) => Json(value.clone()).into_response(),
+            RawAnswer::Text(text) => text.clone().into_response(),
         };
+        return raw_answer(page.raw_status, &page.raw_headers, body);
     }
     if page.delay_ms > 0 {
         tokio::time::sleep(Duration::from_millis(page.delay_ms)).await;
@@ -392,6 +464,26 @@ fn not_found_page() -> CannedPage {
     CannedPage::html("<!doctype html><html><body><h1>Not found</h1></body></html>").with_status(404)
 }
 
+/// A verbatim answer with HTTP `status` and `headers`.
+fn raw_answer(status: u16, headers: &[(String, String)], body: Response) -> Response {
+    let mut response = (StatusCode::from_u16(status).unwrap_or(StatusCode::OK), body).into_response();
+    for (name, value) in headers {
+        let name = name.parse::<HeaderName>().expect("a valid header name");
+        let value = value.parse::<HeaderValue>().expect("a valid header value");
+        response.headers_mut().insert(name, value);
+    }
+    response
+}
+
+/// How many data pages a crawl status request asks to skip, as the `next`
+/// URL of the previous response names it.
+fn skipped_pages(uri: &Uri) -> usize {
+    uri.query()
+        .and_then(|query| query.strip_prefix("skip="))
+        .and_then(|skip| skip.parse().ok())
+        .unwrap_or(0)
+}
+
 async fn crawl_start(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
     let authorization = presented(&headers);
     if let Some(rejection) = rejection(&state, authorization.as_deref()) {
@@ -409,26 +501,41 @@ async fn crawl_start(State(state): State<Shared>, headers: HeaderMap, body: Byte
     (StatusCode::OK, Json(json!({ "success": true, "id": id }))).into_response()
 }
 
-async fn crawl_status(State(state): State<Shared>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+async fn crawl_status(
+    State(state): State<Shared>,
+    Path(id): Path<String>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+) -> Response {
     let authorization = presented(&headers);
     if let Some(rejection) = rejection(&state, authorization.as_deref()) {
         return rejection;
     }
-    let plan = state.lock().expect("the mock state is not poisoned").crawl.clone();
+    let mut state = state.lock().expect("the mock state is not poisoned");
+    let target = uri.path_and_query().map_or_else(|| uri.path().to_owned(), |target| target.as_str().to_owned());
+    state.crawl_requests.push(CrawlRecord { target, authorization });
+    let plan = state.crawl.clone();
     if id != plan.id {
         return error(StatusCode::NOT_FOUND, "unknown crawl");
+    }
+    if let Some(answer) = plan.raw_status {
+        return (StatusCode::OK, Json(answer)).into_response();
     }
     if plan.status != "completed" {
         return (StatusCode::OK, Json(json!({ "success": true, "status": plan.status }))).into_response();
     }
-    let data: Vec<Value> = plan
-        .pages
+    let from = skipped_pages(&uri).min(plan.pages.len());
+    let to = plan.page_size.map_or(plan.pages.len(), |page_size| from.saturating_add(page_size.max(1)).min(plan.pages.len()));
+    let data: Vec<Value> = plan.pages[from..to]
         .iter()
         .map(|(url, status)| json!({ "metadata": { "url": url, "statusCode": status } }))
         .collect();
-    let total = data.len();
-    (StatusCode::OK, Json(json!({ "success": true, "status": "completed", "total": total, "completed": total, "data": data })))
-        .into_response()
+    let total = plan.pages.len();
+    let mut answer = json!({ "success": true, "status": "completed", "total": total, "completed": total, "data": data });
+    if to < total {
+        answer["next"] = json!(format!("{}/v2/crawl/{id}?skip={to}", state.api_base));
+    }
+    (StatusCode::OK, Json(answer)).into_response()
 }
 
 // ---------------------------------------------------------------------------

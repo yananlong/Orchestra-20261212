@@ -6,12 +6,15 @@
 //!   Firecrawl's two-day cache, and a response must report a cache miss.
 //! - A response whose final URL differs from the requested URL is rejected.
 //! - Error details are sanitized: no upstream body, API key or page text.
+//! - A failure of the capture provider or of the source page carries a code
+//!   that [`is_source_failure`] recognises; every other code describes a
+//!   capture that is invalid or cannot be trusted.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use pecunia_core::{AcquisitionInterval, CaptureError, Clock, SystemClock, Timestamp};
-use reqwest::Url;
+use reqwest::{StatusCode, Url};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -26,6 +29,13 @@ pub const MAX_TIMEOUT_MS: u64 = 300_000;
 
 pub(crate) fn capture_err(code: &str, detail: impl Into<String>) -> CaptureError {
     CaptureError { code: code.to_owned(), detail: detail.into() }
+}
+
+/// True for a failure of the capture provider or of the source site, which the
+/// API reports as `source_failed`. Every other code describes a capture that is
+/// invalid or cannot be trusted.
+pub fn is_source_failure(code: &str) -> bool {
+    code == "portal_unavailable" || code.starts_with("provider_")
 }
 
 /// A server-side configured capture target.
@@ -147,12 +157,20 @@ pub struct FirecrawlClient {
     api_base: Url,
     api_key: Arc<String>,
     clock: Arc<dyn Clock>,
+    /// Timeout of one request; a scrape that is sent again after a 429 gets
+    /// no more time than what is left of it.
+    timeout: Duration,
 }
 
 impl FirecrawlClient {
     /// Client for the public Firecrawl API. The key is kept server-side.
     pub fn new(api_key: impl Into<String>) -> Result<Self, CaptureError> {
         Self::build(DEFAULT_API_BASE, api_key, Arc::new(SystemClock), DEFAULT_TIMEOUT_MS)
+    }
+
+    /// Send requests to a capture provider base URL other than the default. HTTPS only.
+    pub fn with_api_base(self, api_base: &str) -> Result<Self, CaptureError> {
+        Ok(Self { api_base: api_base_url(api_base)?, ..self })
     }
 
     /// Uses an injectable clock so acquisition bounds are testable. The clock
@@ -169,6 +187,7 @@ impl FirecrawlClient {
             return Err(capture_err("invalid_request", "timeout must be between 1 s and 5 min"));
         }
         self.http = http_client(timeout_ms)?;
+        self.timeout = Duration::from_millis(timeout_ms);
         Ok(self)
     }
 
@@ -178,19 +197,12 @@ impl FirecrawlClient {
         clock: Arc<dyn Clock>,
         timeout_ms: u64,
     ) -> Result<Self, CaptureError> {
-        let mut base = Url::parse(api_base)
-            .map_err(|_| capture_err("invalid_request", "capture provider base URL is invalid"))?;
-        if base.scheme() != "https" {
-            return Err(capture_err("invalid_request", "capture provider base URL must use https"));
-        }
-        if !base.path().ends_with('/') {
-            base.set_path(&format!("{}/", base.path()));
-        }
         Ok(Self {
             http: http_client(timeout_ms)?,
-            api_base: base,
+            api_base: api_base_url(api_base)?,
             api_key: Arc::new(api_key.into()),
             clock,
+            timeout: Duration::from_millis(timeout_ms),
         })
     }
 
@@ -202,6 +214,7 @@ impl FirecrawlClient {
             api_base: Url::parse(api_base).map_err(|_| capture_err("invalid_request", "test API base is invalid"))?,
             api_key: Arc::new(api_key.to_owned()),
             clock,
+            timeout: Duration::from_millis(timeout_ms),
         })
     }
 
@@ -216,26 +229,33 @@ impl FirecrawlClient {
             "timeout": req.timeout_ms,
         });
         let endpoint = self.endpoint("v2/scrape")?;
-        let sent = self
-            .http
-            .post(endpoint)
-            .bearer_auth(self.api_key.as_str())
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| capture_err("source_unavailable", "capture provider could not be reached"))?;
+        let deadline = tokio::time::Instant::now() + self.timeout;
+        let request = || self.http.post(endpoint.clone()).bearer_auth(self.api_key.as_str()).json(&body);
+        let mut sent = self.send(request()).await?;
+        // A rate-limited scrape is sent again once, after the delay the
+        // provider names, as long as that fits in the time left before the
+        // timeout; the second request gets only the time that is then left.
+        if sent.status() == StatusCode::TOO_MANY_REQUESTS {
+            let retry_after = retry_after(sent.headers());
+            let left = || deadline.saturating_duration_since(tokio::time::Instant::now());
+            if retry_after >= left() {
+                return Err(capture_err("provider_rejected", "capture provider returned HTTP 429"));
+            }
+            tokio::time::sleep(retry_after).await;
+            sent = self.send(request().timeout(left())).await?;
+        }
         let status = sent.status().as_u16();
         let payload: Value = sent
             .json()
             .await
-            .map_err(|_| capture_err("invalid_provider_response", "capture provider returned a non-JSON body"))?;
+            .map_err(|_| capture_err("provider_malformed", "capture provider returned a non-JSON body"))?;
         let received = self.clock.now();
         if received <= started {
             return Err(capture_err("clock_uncertain", "receipt time does not follow the request start"));
         }
 
         if !payload.is_object() {
-            return Err(capture_err("invalid_provider_response", "capture provider returned a non-object body"));
+            return Err(capture_err("provider_malformed", "capture provider returned a non-object body"));
         }
         if status != 200 || payload.get("success").and_then(Value::as_bool) != Some(true) {
             return Err(capture_err(
@@ -245,20 +265,20 @@ impl FirecrawlClient {
         }
         let data = payload
             .get("data")
-            .ok_or_else(|| capture_err("invalid_provider_response", "capture provider returned no data"))?;
+            .ok_or_else(|| capture_err("provider_malformed", "capture provider returned no data"))?;
         let meta = data
             .get("metadata")
-            .ok_or_else(|| capture_err("invalid_provider_response", "capture provider returned no metadata"))?;
+            .ok_or_else(|| capture_err("provider_malformed", "capture provider returned no metadata"))?;
 
         let page_status = meta
             .get("statusCode")
             .and_then(Value::as_i64)
             .and_then(|s| u16::try_from(s).ok())
             .filter(|s| (100..=599).contains(s))
-            .ok_or_else(|| capture_err("invalid_provider_response", "capture provider returned no page status"))?;
+            .ok_or_else(|| capture_err("provider_malformed", "capture provider returned no page status"))?;
         if !(200..=299).contains(&page_status) {
             return Err(capture_err(
-                "page_unavailable",
+                "portal_unavailable",
                 format!("source page returned HTTP {page_status}"),
             ));
         }
@@ -270,16 +290,16 @@ impl FirecrawlClient {
         let final_url = meta
             .get("url")
             .and_then(Value::as_str)
-            .ok_or_else(|| capture_err("invalid_provider_response", "capture provider returned no final URL"))?;
+            .ok_or_else(|| capture_err("provider_malformed", "capture provider returned no final URL"))?;
         let final_url = Url::parse(final_url)
-            .map_err(|_| capture_err("invalid_provider_response", "capture provider returned an invalid final URL"))?;
+            .map_err(|_| capture_err("provider_malformed", "capture provider returned an invalid final URL"))?;
         if final_url != Url::from(req.target.clone()) {
             return Err(capture_err("unexpected_final_url", "source redirected to a different URL"));
         }
         if let Some(source) = meta.get("sourceURL").and_then(Value::as_str)
             && source != req.target.as_str()
         {
-            return Err(capture_err("invalid_provider_response", "provider source URL differs from request"));
+            return Err(capture_err("provider_malformed", "provider source URL differs from request"));
         }
         // `maxAge: 0` must bypass the provider's cache. A reported cache hit is
         // never a fresh acquisition, and a response that does not report a
@@ -313,7 +333,7 @@ impl FirecrawlClient {
             page_status,
             raw_html,
             json,
-            title: meta.get("title").and_then(Value::as_str).map(str::to_owned),
+            title: page_title(meta),
             acquisition: AcquisitionInterval { lower: started, upper: received, exact: false },
             received_at: received,
             provider_settings: json!({
@@ -328,6 +348,12 @@ impl FirecrawlClient {
         })
     }
 
+    /// Sends `request`. A transport failure, including a request that did
+    /// not finish before its timeout, means the provider could not be reached.
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, CaptureError> {
+        request.send().await.map_err(|_| capture_err("provider_unavailable", "capture provider could not be reached"))
+    }
+
     /// Bounded discovery through Firecrawl Crawl. Returned pages are only
     /// candidates: each must be scraped with `maxAge: 0` before use.
     pub async fn crawl(&self, req: &CrawlRequest) -> Result<CrawlOutcome, CaptureError> {
@@ -339,17 +365,17 @@ impl FirecrawlClient {
             .json(&body)
             .send()
             .await
-            .map_err(|_| capture_err("source_unavailable", "capture provider could not be reached"))?
+            .map_err(|_| capture_err("provider_unavailable", "capture provider could not be reached"))?
             .error_for_status()
             .map_err(|_| capture_err("provider_rejected", "capture provider rejected the crawl"))?
             .json()
             .await
-            .map_err(|_| capture_err("invalid_provider_response", "capture provider returned a non-JSON body"))?;
+            .map_err(|_| capture_err("provider_malformed", "capture provider returned a non-JSON body"))?;
         let id = started
             .get("id")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-            .ok_or_else(|| capture_err("invalid_provider_response", "capture provider returned no crawl id"))?;
+            .ok_or_else(|| capture_err("provider_malformed", "capture provider returned no crawl id"))?;
         if started.get("success").and_then(Value::as_bool) != Some(true) {
             return Err(capture_err("provider_rejected", "capture provider rejected the crawl"));
         }
@@ -360,7 +386,7 @@ impl FirecrawlClient {
             // The deadline bounds the loop: no status request starts once it
             // has passed, and each request is bounded by the client's timeout.
             if tokio::time::Instant::now() >= deadline {
-                return Err(capture_err("source_failed", "crawl did not complete before the timeout"));
+                return Err(capture_err("provider_failed", "crawl did not complete before the timeout"));
             }
             let status: Value = self
                 .http
@@ -368,20 +394,48 @@ impl FirecrawlClient {
                 .bearer_auth(self.api_key.as_str())
                 .send()
                 .await
-                .map_err(|_| capture_err("source_unavailable", "capture provider could not be reached"))?
+                .map_err(|_| capture_err("provider_unavailable", "capture provider could not be reached"))?
                 .error_for_status()
                 .map_err(|_| capture_err("provider_rejected", "capture provider rejected the crawl status request"))?
                 .json()
                 .await
-                .map_err(|_| capture_err("invalid_provider_response", "capture provider returned a non-JSON body"))?;
+                .map_err(|_| capture_err("provider_malformed", "capture provider returned a non-JSON body"))?;
             match status.get("status").and_then(Value::as_str) {
-                Some("completed") => return pages_from_crawl(&status),
+                Some("completed") => return self.crawl_pages(status, deadline).await,
                 Some("scraping" | "starting") => {}
-                Some("cancelled") => return Err(capture_err("source_failed", "crawl was cancelled")),
-                Some(_) | None => return Err(capture_err("source_failed", "crawl did not complete")),
+                Some("cancelled") => return Err(capture_err("provider_failed", "crawl was cancelled")),
+                Some(_) | None => return Err(capture_err("provider_failed", "crawl did not complete")),
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+    }
+
+    /// The pages of a completed crawl, in order. A result larger than 10 MB
+    /// is served in parts: while a response names the URL of the next part
+    /// in `next`, that URL is requested with the same key and its pages are
+    /// appended; the data ends when `next` is absent.
+    async fn crawl_pages(&self, status: Value, deadline: tokio::time::Instant) -> Result<CrawlOutcome, CaptureError> {
+        let mut outcome = pages_from_crawl(&status)?;
+        let mut next = next_page_url(&status, &self.api_base)?;
+        while let Some(url) = next {
+            // The deadline bounds the loop: no request for a next part starts
+            // once it has passed, and each request is bounded by the client's
+            // timeout.
+            if tokio::time::Instant::now() >= deadline {
+                return Err(capture_err("provider_failed", "crawl did not complete before the timeout"));
+            }
+            let status: Value = self
+                .send(self.http.get(url).bearer_auth(self.api_key.as_str()))
+                .await?
+                .error_for_status()
+                .map_err(|_| capture_err("provider_rejected", "capture provider rejected the next part of the crawl result"))?
+                .json()
+                .await
+                .map_err(|_| capture_err("provider_malformed", "capture provider returned a non-JSON body"))?;
+            outcome.pages.extend(pages_from_crawl(&status)?.pages);
+            next = next_page_url(&status, &self.api_base)?;
+        }
+        Ok(outcome)
     }
 
     fn endpoint(&self, relative: &str) -> Result<Url, CaptureError> {
@@ -411,19 +465,95 @@ pub struct CrawlOutcome {
 }
 
 fn pages_from_crawl(status: &Value) -> Result<CrawlOutcome, CaptureError> {
-    let pages = status
+    let data = status
         .get("data")
         .and_then(Value::as_array)
-        .ok_or_else(|| capture_err("invalid_provider_response", "crawl result has no data array"))?
-        .iter()
-        .filter_map(|page| {
-            let meta = page.get("metadata")?;
-            let url = Url::parse(meta.get("url")?.as_str()?).ok()?;
-            let page_status = meta.get("statusCode")?.as_i64()?.try_into().ok()?;
-            Some(CrawlPage { url: url.to_string(), page_status })
-        })
-        .collect();
+        .ok_or_else(|| capture_err("provider_malformed", "crawl result has no data array"))?;
+    let mut pages = Vec::with_capacity(data.len());
+    for page in data {
+        let meta = page
+            .get("metadata")
+            .and_then(Value::as_object)
+            .ok_or_else(|| capture_err("provider_malformed", "crawl result has a page without metadata"))?;
+        // `sourceURL` is the URL that was requested, so it cannot show a
+        // redirect and never stands in for a missing final URL.
+        let url = meta
+            .get("url")
+            .and_then(Value::as_str)
+            .ok_or_else(|| capture_err("provider_malformed", "crawl result has a page without a final URL"))?;
+        let url = Url::parse(url)
+            .map_err(|_| capture_err("provider_malformed", "crawl result has a page with an invalid final URL"))?;
+        let page_status = meta
+            .get("statusCode")
+            .and_then(Value::as_i64)
+            .and_then(|status| u16::try_from(status).ok())
+            .ok_or_else(|| capture_err("provider_malformed", "crawl result has a page without a page status"))?;
+        pages.push(CrawlPage { url: url.to_string(), page_status });
+    }
     Ok(CrawlOutcome { pages })
+}
+
+/// The URL of the next part of a crawl result, `None` when the response
+/// names none and its data ends there. Any other value, including a URL that
+/// is not https or not on the host of the API base, is a malformed response.
+fn next_page_url(status: &Value, api_base: &Url) -> Result<Option<Url>, CaptureError> {
+    let Some(next) = status.get("next").filter(|next| !next.is_null()) else {
+        return Ok(None);
+    };
+    next.as_str()
+        .and_then(|next| Url::parse(next).ok())
+        .filter(|url| is_next_page_url(url, api_base))
+        .map(Some)
+        .ok_or_else(|| capture_err("provider_malformed", "crawl result names a next URL that cannot be followed"))
+}
+
+/// Whether a next part of a crawl result may be read from `url`: over https
+/// and on the host of the API base, so the key is never sent elsewhere.
+fn is_next_page_url(url: &Url, api_base: &Url) -> bool {
+    if url.host_str() != api_base.host_str() {
+        return false;
+    }
+    // Only the test-only constructor admits a plain-HTTP API base, for a mock
+    // on loopback; the next parts of its results are plain HTTP as well.
+    #[cfg(feature = "test-support")]
+    if api_base.scheme() == "http" {
+        return url.scheme() == "http";
+    }
+    url.scheme() == "https"
+}
+
+/// `metadata.title`: a string as it is, or the first string of an array.
+fn page_title(meta: &Value) -> Option<String> {
+    match meta.get("title")? {
+        Value::String(title) => Some(title.clone()),
+        Value::Array(titles) => titles.iter().find_map(Value::as_str).map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// How long to wait before a request that was answered 429 is sent again:
+/// the `Retry-After` header in seconds, or one second when the header is
+/// missing or is not a number.
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Duration {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map_or(Duration::from_secs(1), Duration::from_secs)
+}
+
+/// The API base `api_base` names: it must parse and use https, and its path
+/// ends with a slash so that an endpoint joins onto it.
+fn api_base_url(api_base: &str) -> Result<Url, CaptureError> {
+    let mut base = Url::parse(api_base)
+        .map_err(|_| capture_err("invalid_request", "capture provider base URL is invalid"))?;
+    if base.scheme() != "https" {
+        return Err(capture_err("invalid_request", "capture provider base URL must use https"));
+    }
+    if !base.path().ends_with('/') {
+        base.set_path(&format!("{}/", base.path()));
+    }
+    Ok(base)
 }
 
 fn http_client(timeout_ms: u64) -> Result<reqwest::Client, CaptureError> {
@@ -438,30 +568,153 @@ mod tests {
     use super::*;
 
     #[test]
-    fn crawl_pages_need_an_array_and_keep_only_well_formed_pages() {
+    fn a_crawl_result_needs_a_data_array_and_keeps_only_pages_with_a_final_url_and_a_status() {
         // A crawl result without a data array is not a result.
         for status in [json!({}), json!({ "data": null }), json!({ "data": "none" }), json!({ "data": 7 }), json!({ "data": { "url": "x" } })] {
             let err = pages_from_crawl(&status).expect_err("no data array");
-            assert_eq!(err.code, "invalid_provider_response");
+            assert_eq!(err.code, "provider_malformed");
             assert_eq!(err.detail, "crawl result has no data array");
         }
-        // Pages without metadata, a URL, or an integer status are dropped, never
-        // turned into candidates.
-        for status in [
-            json!({ "data": [null] }),
-            json!({ "data": ["not a page"] }),
-            json!({ "data": [{ "metadata": null }] }),
-            json!({ "data": [{ "metadata": { "url": "not a url", "statusCode": 200 } }] }),
-            json!({ "data": [{ "metadata": { "url": "https://marketplace.example/tours", "statusCode": "200" } }] }),
-            json!({ "data": [{ "metadata": { "url": "https://marketplace.example/tours", "statusCode": 99999 } }] }),
-            json!({ "data": [{ "metadata": { "url": "https://marketplace.example/tours" } }] }),
+        // A page without metadata, a final URL or an integer status fails the
+        // result instead of disappearing from it. `sourceURL` is the URL that
+        // was requested and cannot show a redirect, so it is no final URL.
+        let well_formed = json!({ "metadata": { "url": "https://marketplace.example/tours/a", "statusCode": 200 } });
+        for (page, detail) in [
+            (json!(null), "crawl result has a page without metadata"),
+            (json!("not a page"), "crawl result has a page without metadata"),
+            (json!({ "metadata": null }), "crawl result has a page without metadata"),
+            (json!({ "metadata": "none" }), "crawl result has a page without metadata"),
+            (json!({ "metadata": { "sourceURL": "https://marketplace.example/tours/a", "statusCode": 200 } }), "crawl result has a page without a final URL"),
+            (json!({ "metadata": { "url": null, "statusCode": 200 } }), "crawl result has a page without a final URL"),
+            (json!({ "metadata": { "url": 7, "statusCode": 200 } }), "crawl result has a page without a final URL"),
+            (json!({ "metadata": { "url": "not a url", "statusCode": 200 } }), "crawl result has a page with an invalid final URL"),
+            (json!({ "metadata": { "url": "https://marketplace.example/tours/a" } }), "crawl result has a page without a page status"),
+            (json!({ "metadata": { "url": "https://marketplace.example/tours/a", "statusCode": "200" } }), "crawl result has a page without a page status"),
+            (json!({ "metadata": { "url": "https://marketplace.example/tours/a", "statusCode": 99999 } }), "crawl result has a page without a page status"),
         ] {
-            let outcome = pages_from_crawl(&status).expect("a data array is a result");
-            assert!(outcome.pages.is_empty(), "{status}");
+            let err = pages_from_crawl(&json!({ "data": [page, well_formed.clone()] })).expect_err("a malformed page fails the result");
+            assert_eq!(err.code, "provider_malformed", "{page}");
+            assert_eq!(err.detail, detail, "{page}");
         }
-        // A well-formed page survives with its URL and status.
-        let outcome = pages_from_crawl(&json!({ "data": [{ "metadata": { "url": "https://marketplace.example/tours/a", "statusCode": 200 } }] })).unwrap();
+        // A well-formed page is kept with its URL and status; an empty result has no page.
+        let outcome = pages_from_crawl(&json!({ "data": [well_formed] })).unwrap();
         assert_eq!(outcome.pages, [CrawlPage { url: "https://marketplace.example/tours/a".to_owned(), page_status: 200 }]);
+        assert!(pages_from_crawl(&json!({ "data": [] })).unwrap().pages.is_empty());
+    }
+
+    #[test]
+    fn a_next_url_is_followed_only_over_https_on_the_host_of_the_api_base() {
+        let base = Url::parse("https://api.firecrawl.dev/").unwrap();
+        let next = |value: Value| next_page_url(&json!({ "next": value }), &base);
+        // An absent or null `next` ends the data.
+        assert_eq!(next_page_url(&json!({}), &base).unwrap(), None);
+        assert_eq!(next(Value::Null).unwrap(), None);
+        let followed = next(json!("https://api.firecrawl.dev/v2/crawl/123-456-789?skip=10")).unwrap().unwrap();
+        assert_eq!(followed.as_str(), "https://api.firecrawl.dev/v2/crawl/123-456-789?skip=10");
+        for refused in [
+            json!("http://api.firecrawl.dev/v2/crawl/123-456-789?skip=10"),
+            json!("https://elsewhere.example/v2/crawl/123-456-789?skip=10"),
+            json!("https://api.firecrawl.dev.evil.example/v2/crawl/123-456-789?skip=10"),
+            json!("/v2/crawl/123-456-789?skip=10"),
+            json!(""),
+            json!(7),
+            json!({ "url": "https://api.firecrawl.dev/v2/crawl/123-456-789?skip=10" }),
+        ] {
+            let err = next(refused.clone()).expect_err("a next URL that cannot be followed");
+            assert_eq!(err.code, "provider_malformed", "{refused}");
+            assert_eq!(err.detail, "crawl result names a next URL that cannot be followed", "{refused}");
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_plain_http_test_base_follows_next_urls_on_its_own_host_only() {
+        let base = Url::parse("http://127.0.0.1:41235").unwrap();
+        let followed = next_page_url(&json!({ "next": "http://127.0.0.1:41235/v2/crawl/crawl-mock-1?skip=10" }), &base).unwrap().unwrap();
+        assert_eq!(followed.as_str(), "http://127.0.0.1:41235/v2/crawl/crawl-mock-1?skip=10");
+        for refused in ["https://127.0.0.1:41235/v2/crawl/crawl-mock-1?skip=10", "http://elsewhere.example/v2/crawl/crawl-mock-1?skip=10"] {
+            let err = next_page_url(&json!({ "next": refused }), &base).unwrap_err();
+            assert_eq!(err.code, "provider_malformed", "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_title_is_a_string_or_the_first_string_of_an_array() {
+        let title = |value: Value| page_title(&json!({ "title": value }));
+        assert_eq!(title(json!("Louvre day trip")).as_deref(), Some("Louvre day trip"));
+        assert_eq!(title(json!(["Louvre day trip", "Louvre"])).as_deref(), Some("Louvre day trip"));
+        assert_eq!(title(json!([7, "Louvre day trip"])).as_deref(), Some("Louvre day trip"));
+        for none in [json!([]), json!([7, null]), json!(null), json!(7), json!({ "title": "Louvre day trip" })] {
+            assert_eq!(title(none.clone()), None, "{none}");
+        }
+        assert_eq!(page_title(&json!({})), None);
+    }
+
+    #[test]
+    fn formats_travel_as_the_objects_the_v2_schema_lists() {
+        let schema = json!({ "type": "object" });
+        assert_eq!(serde_json::to_value(Format::RawHtml).unwrap(), json!({ "type": "rawHtml" }));
+        assert_eq!(serde_json::to_value(Format::Json { schema: schema.clone() }).unwrap(), json!({ "type": "json", "schema": schema }));
+    }
+
+    #[test]
+    fn an_api_base_must_parse_and_use_https() {
+        let client = FirecrawlClient::new("unit-test-key").unwrap();
+        assert_eq!(client.api_base.as_str(), DEFAULT_API_BASE);
+        let client = client.with_api_base("https://firecrawl.internal.example/v2").expect("an https base is accepted");
+        assert_eq!(client.api_base.as_str(), "https://firecrawl.internal.example/v2/");
+        // A base set before the timeout survives the change of timeout.
+        let client = client.with_timeout_ms(MIN_TIMEOUT_MS).unwrap();
+        assert_eq!(client.api_base.as_str(), "https://firecrawl.internal.example/v2/");
+        assert_eq!(client.timeout, Duration::from_millis(MIN_TIMEOUT_MS));
+
+        let rejected = |api_base: &str| FirecrawlClient::new("unit-test-key").unwrap().with_api_base(api_base).err().expect("a rejected base");
+        assert_eq!(rejected("http://firecrawl.internal.example").code, "invalid_request");
+        assert_eq!(rejected("http://firecrawl.internal.example").detail, "capture provider base URL must use https");
+        for bad in ["firecrawl.internal.example", "not a url", ""] {
+            let err = rejected(bad);
+            assert_eq!(err.code, "invalid_request", "{bad:?}");
+            assert_eq!(err.detail, "capture provider base URL is invalid", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_provider_and_the_source_page_name_a_source_failure() {
+        for code in ["portal_unavailable", "provider_unavailable", "provider_failed", "provider_malformed", "provider_rejected"] {
+            assert!(is_source_failure(code), "{code}");
+        }
+        for code in [
+            "invalid_target",
+            "invalid_request",
+            "invalid_capture",
+            "unexpected_final_url",
+            "cache_hit",
+            "cache_state_unknown",
+            "clock_uncertain",
+            "",
+            "provider",
+            "providers",
+            "PROVIDER_REJECTED",
+        ] {
+            assert!(!is_source_failure(code), "{code}");
+        }
+    }
+
+    #[test]
+    fn retry_after_is_the_header_in_seconds_or_one_second() {
+        let headers = |value: &str| {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert(reqwest::header::RETRY_AFTER, value.parse().expect("a valid header value"));
+            headers
+        };
+        assert_eq!(retry_after(&headers("2")), Duration::from_secs(2));
+        assert_eq!(retry_after(&headers(" 0 ")), Duration::ZERO);
+        assert_eq!(retry_after(&headers("18446744073709551615")), Duration::from_secs(u64::MAX), "the largest header value overflows nothing");
+        let missing = reqwest::header::HeaderMap::new();
+        assert_eq!(retry_after(&missing), Duration::from_secs(1), "a missing header");
+        for not_a_number in ["soon", "-1", "1.5"] {
+            assert_eq!(retry_after(&headers(not_a_number)), Duration::from_secs(1), "{not_a_number:?}");
+        }
     }
 
     #[test]
