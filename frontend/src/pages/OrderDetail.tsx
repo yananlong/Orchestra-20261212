@@ -12,7 +12,7 @@ export function ClaimCard({ c }: { c: Claim }) {
       <h3>{c.source_label}</h3>
       <p className="claim-value">{when || c.value || 'Unknown'}</p>
       <StatusPill text={humanize(c.state)} tone={c.state === 'approved' ? 'ok' : 'pending'} />
-      <p className="muted">Evidence {c.evidence_ids.join(', ') || 'none'}</p>
+      <p className="muted small">Reference {c.evidence_ids.join(', ') || 'none'}</p>
     </li>
   );
 }

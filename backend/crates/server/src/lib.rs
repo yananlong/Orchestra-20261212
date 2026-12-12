@@ -12,6 +12,7 @@ pub mod routes;
 pub mod rules;
 pub mod state;
 pub mod store;
+pub mod tourism;
 pub mod voice;
 pub mod workflow;
 

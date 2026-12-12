@@ -1,0 +1,308 @@
+{
+ "near_identical_groups": 45,
+ "fallback_categories": [
+  "Landmarks & sights",
+  "Food & drink",
+  "Ghost & evening tours",
+  "Art & culture",
+  "Day trips",
+  "Walking tours",
+  "Christmas & seasonal",
+  "Museum & history"
+ ],
+ "operators": [
+  {
+   "name": "Lantern Walks London",
+   "slug": "lantern-walks-london"
+  },
+  {
+   "name": "Riverside Days Out",
+   "slug": "riverside-days-out"
+  },
+  {
+   "name": "Old City Guides",
+   "slug": "old-city-guides"
+  },
+  {
+   "name": "Capital Curiosities",
+   "slug": "capital-curiosities"
+  },
+  {
+   "name": "Northbank Adventures",
+   "slug": "northbank-adventures"
+  },
+  {
+   "name": "Riverbank Tour Co",
+   "slug": "riverbank-tour-co"
+  },
+  {
+   "name": "Festive Footpaths",
+   "slug": "festive-footpaths"
+  },
+  {
+   "name": "Museum Mile Walks",
+   "slug": "museum-mile-walks"
+  },
+  {
+   "name": "Cabmen's Tales Tours",
+   "slug": "cabmen's-tales-tours"
+  },
+  {
+   "name": "Pelican Riverside Tours",
+   "slug": "pelican-riverside-tours"
+  }
+ ],
+ "adjectives": [
+  "Hidden",
+  "Classic",
+  "Golden Hour",
+  "Little-Known",
+  "Royal",
+  " Riverside",
+  "Christmas",
+  "Festive",
+  "Historic",
+  "Literary",
+  "Vintage",
+  "Secret",
+  "Grand",
+  "Pocket",
+  "Lights",
+  "Cobbled",
+  "Quarter",
+  "Best of",
+  "Storyteller's",
+  "Quiet"
+ ],
+ "nouns": {
+  "default": [
+   "Guided Walk",
+   "Small-Group Tour",
+   "Highlights Walk",
+   "Day Trip",
+   "Walking Tour",
+   "Evening Tour",
+   "Explorer Tour",
+   "Family Tour"
+  ],
+  "Christmas & seasonal": [
+   "Lights Walk",
+   "Festive Walk",
+   "Winter Lights Tour",
+   "Seasonal Stroll",
+   "Christmas Walk"
+  ],
+  "Ghost & evening tours": [
+   "Ghost Walk",
+   "Night Walk",
+   "Haunted Evening",
+   "Lantern Tour",
+   "Twilight Walk"
+  ],
+  "Food & drink": [
+   "Tasting Tour",
+   "Food Walk",
+   "Market Tasting",
+   "Brewery and Bites Tour",
+   "Supper Club Walk"
+  ],
+  "Art & culture": [
+   "Street Art Walk",
+   "Gallery Walk",
+   "Murals and Markets Tour",
+   "Culture Walk"
+  ],
+  "Day trips": [
+   "Day Trip",
+   "Out-of-Town Day Tour",
+   "Coach Day Trip"
+  ],
+  "Museum & history": [
+   "History Walk",
+   "Museum Highlights Tour",
+   "Heritage Walk"
+  ],
+  "Walking tours": [
+   "Guided Walk",
+   "Highlights Walk",
+   "Riverside Walk"
+  ]
+ },
+ "title_patterns": [
+  "{adjective} {noun} of {place}",
+  "{adjective} {noun}: {place} and {area}",
+  "{place} {noun} with a Local Guide",
+  "{adjective} {noun} around {area}",
+  "{noun}: {place} to {area}",
+  "{adjective} {area} {noun}"
+ ],
+ "variant_suffix": [
+  "Small-Group Edition",
+  "Late Start",
+  "With Refreshments",
+  "Private Option",
+  "Fast-Track"
+ ],
+ "places": [
+  "St Paul's",
+  "the Tower",
+  "Westminster",
+  "South Bank",
+  "London Bridge",
+  "Borough",
+  "Greenwich",
+  "Kew",
+  "Richmond",
+  "Hampstead",
+  "Highgate",
+  "Shoreditch",
+  "Spitalfields",
+  "Clerkenwell",
+  "Mayfair",
+  "Soho",
+  "Covent Garden",
+  "Kensington",
+  "Bermondsey",
+  "Wapping",
+  "Columbia Road",
+  "Little Venice",
+  "King's Cross",
+  "the Barbican",
+  "Smithfield"
+ ],
+ "areas": [
+  "the City",
+  "the East End",
+  "the West End",
+  "the South Bank",
+  "North London",
+  "West London",
+  "East London",
+  "Riverside London",
+  "Central London",
+  "the Royal Borough"
+ ],
+ "meeting_points": [
+  "Waterloo Station, Victory Arch",
+  "Tower Hill Underground exit",
+  "Westminster Underground exit (Exit 4)",
+  "London Bridge Station, Tooley Street exit",
+  "Charing Cross Station entrance",
+  "Victoria Coach Station, Gate 4",
+  "Liverpool Street Station exit (Bishopsgate west side)",
+  "Embankment Pier ticket office",
+  "Greenwich Pier ticket office",
+  "Borough Market, Cathedral Street entrance",
+  "Aldgate Underground exit",
+  "Leicester Square Station, Shakespeare statue",
+  "King's Cross Station, Western Concourse",
+  "St Paul's Underground exit 2",
+  "Southwark Underground exit"
+ ],
+ "durations": [
+  1.5,
+  2,
+  2,
+  2,
+  2.5,
+  3,
+  3,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8
+ ],
+ "start_times": [
+  "08:30",
+  "09:00",
+  "09:30",
+  "10:00",
+  "10:30",
+  "11:00",
+  "12:00",
+  "13:00",
+  "14:00",
+  "15:00",
+  "16:00",
+  "17:00",
+  "18:00",
+  "18:30",
+  "19:00",
+  "19:30",
+  "20:00"
+ ],
+ "descriptions": [
+  "Join a local guide for a relaxed {hours} walk around {area}, taking in {place} and the stories behind it.",
+  "A {hours} tour that pairs {place} with the quieter corners of {area}; ideal for first-time visitors and locals alike.",
+  "Small-group {hours} outing led by a guide who knows {area} well, with time to linger at {place}.",
+  "See {place} and its surroundings on foot on this {hours} tour, with plenty of stops for photos and questions.",
+  "A {hours} wander through {area} finishing near {place}, with a few treats and tales on the way."
+ ],
+ "highlights": [
+  "Local guide",
+  "Small group",
+  "Photo stops",
+  "Stories and trivia",
+  " Riverside views",
+  "Market visit",
+  "Historic alleys",
+  "Seasonal decorations",
+  "Refreshment stop",
+  "Away-from-the-crowds route",
+  "Step-free route on request",
+  "Family-friendly pacing"
+ ],
+ "inclusions": {
+  "default": [
+   "Guide",
+   "Walking tour",
+   "Map"
+  ],
+  "Food & drink": [
+   "Guide",
+   "Three tasting stops",
+   "Market map",
+   "Hot drink"
+  ],
+  "Christmas & seasonal": [
+   "Guide",
+   "Festive map",
+   "Hot drink"
+  ],
+  "Ghost & evening tours": [
+   "Guide",
+   "Lantern",
+   "Route map"
+  ],
+  "Day trips": [
+   "Coach transfer",
+   "Guide",
+   "Entry ticket"
+  ]
+ },
+ "exclusions": [
+  "Hotel pickup",
+  "Gratuities",
+  "Food and drink",
+  "Entry tickets unless listed",
+  "Transport unless listed"
+ ],
+ "cancellation": [
+  "Free cancellation up to 24 hours before the start.",
+  "Free cancellation up to 48 hours before the start.",
+  "Cancel up to 72 hours before the start for a full refund.",
+  "Non-refundable; date changes allowed up to 24 hours before the start."
+ ],
+ "itinerary": [
+  "Meet your guide at the meeting point",
+  "Warm-up stroll through the back streets",
+  "Main stop with time to explore",
+  "Second stop and stories from the guide",
+  "Photo stop",
+  "Refreshment break",
+  "Final stretch and recommendations",
+  "Finish near a station"
+ ]
+}

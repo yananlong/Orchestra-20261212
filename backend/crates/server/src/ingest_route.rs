@@ -1,12 +1,12 @@
 //! `POST /api/admin/ingest`: portal capture with durable source health, then publication.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::body::Bytes;
 use axum::http::StatusCode;
 use pecunia_core::domain::{BatchKind, NodeRef, PublishedBatch, Scalar};
 use pecunia_ingest::IngestError;
-use pecunia_ingest::batches::{BatchContext, build_batch};
+use pecunia_ingest::batches::{BatchContext, PriorClaim, TourismTranscript, build_batch, build_tourism_transcript_batch};
 use pecunia_ledger::PORTAL_SOURCE;
 use serde::Deserialize;
 use serde_json::json;
@@ -22,7 +22,62 @@ use crate::workflow::initial_drafts;
 #[serde(deny_unknown_fields)]
 struct Req {
     batch: String,
+    /// `tourism_transcript` only: WhatsApp-export text of a client chat/call transcript.
+    #[serde(default)]
+    text: Option<String>,
+    /// `tourism_transcript` only: default booking for lines that name none (`BK-7001`).
+    #[serde(default)]
+    booking_ref: Option<String>,
+    /// `tourism_transcript` only: platform of `booking_ref` (default `tideline`).
+    #[serde(default)]
+    platform: Option<String>,
+    /// `tourism_transcript` only: speaker labels outside the roster and their role.
+    #[serde(default)]
+    speakers: BTreeMap<String, String>,
 }
+
+/// A tourism booking reference as the graph keys it (`<platform>:<ref>`), or a 400.
+fn default_order_key(platform: Option<&str>, booking_ref: Option<&str>) -> Result<Option<String>, ApiError> {
+    let Some(r) = booking_ref else {
+        return if platform.is_some() { Err(ApiError::bad_request()) } else { Ok(None) };
+    };
+    let platform = platform.unwrap_or(pecunia_ingest::sources::RESELLER_PLATFORM);
+    let safe = |s: &str| !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !safe(r) || !safe(platform) {
+        return Err(ApiError::bad_request());
+    }
+    Ok(Some(format!("{platform}:{r}")))
+}
+
+/// Tour claims already in the graph (reseller page values and earlier confirmations), so a
+/// transcript's review cases are detected against the graph as it stands.
+fn prior_claims(g: Option<&Graph>) -> Vec<PriorClaim> {
+    let Some(g) = g else { return vec![] };
+    const FIELDS: [&str; 4] = ["product", "party_size", "pickup_location", "pickup"];
+    g.all("Claim")
+        .into_iter()
+        .filter_map(|c| {
+            let subject = crate::graph::s(c, "subject")?.to_owned();
+            let field = crate::graph::s(c, "field")?.to_owned();
+            if !subject.starts_with(&format!("{}:", pecunia_ingest::sources::RESELLER_PLATFORM)) || !FIELDS.contains(&field.as_str()) {
+                return None;
+            }
+            let values = if field == "pickup" {
+                vec![json!(crate::graph::s(c, "date")), json!(crate::graph::s(c, "time")), json!(crate::graph::s(c, "timezone"))]
+            } else {
+                vec![json!(crate::graph::s(c, "value"))]
+            };
+            Some(PriorClaim { key: crate::graph::key(c).to_owned(), subject, field, asserted_by: crate::graph::s(c, "asserted_by").unwrap_or_default().to_owned(), values })
+        })
+        .collect()
+}
+
+fn tour_products(g: Option<&Graph>) -> Vec<(String, String)> {
+    g.map(|g| g.all("TourProduct").into_iter().filter_map(|p| Some((crate::graph::s(p, "product_id")?.to_owned(), crate::graph::s(p, "title")?.to_owned()))).collect()).unwrap_or_default()
+}
+
+/// Source-health id of the tourism reseller pages (not one of the four dashboard sources).
+const RESELLER_SOURCE: &str = "reseller";
 
 const COUNTED: [&str; 7] = ["Order", "Booking", "Payment", "PurchaseOrder", "Invoice", "Message", "ReviewCase"];
 
@@ -48,12 +103,19 @@ fn portal_failed(st: &AppState, attempt: &str, code: &str) {
 
 pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
     let req: Req = parse(body)?;
+    let transcript = req.batch == "tourism_transcript";
+    let extras = req.text.is_some() || req.booking_ref.is_some() || req.platform.is_some() || !req.speakers.is_empty();
+    if extras && !transcript {
+        return Err(ApiError::bad_request());
+    }
     let kind = match req.batch.as_str() {
         "baseline" => BatchKind::Baseline,
         "late_invoice" => BatchKind::LateInvoice,
         "grouped_invoice" => BatchKind::GroupedInvoice,
         "supplier_clarification" => BatchKind::SupplierClarification,
         "refresh" => BatchKind::Refresh,
+        "reseller_tourism" => BatchKind::ResellerTourism,
+        "tourism_transcript" => BatchKind::TourismTranscript,
         // competitor_fixture / competitor_refresh are not implemented in this build.
         _ => return Err(ApiError::bad_request()),
     };
@@ -62,23 +124,38 @@ pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
     let ok = match kind {
         BatchKind::Baseline => !has(BatchKind::Baseline),
         BatchKind::SupplierClarification => has(BatchKind::GroupedInvoice),
+        BatchKind::TourismTranscript => has(BatchKind::ResellerTourism),
         _ => has(BatchKind::Baseline),
     };
     if !ok {
         return Err(ApiError::conflict());
     }
+    if transcript {
+        return transcript_ingest(st, &req, prev.as_deref(), idem).await;
+    }
     let portal = matches!(kind, BatchKind::Baseline | BatchKind::Refresh);
+    let reseller = kind == BatchKind::ResellerTourism;
     let now = st.clock.now();
     let attempt = format!("att-{}", uuid::Uuid::new_v4().simple());
     if portal {
         // REFRESHING must be durable before the refresh starts.
         st.ledger.health().begin(PORTAL_SOURCE, &attempt, now).map_err(|_| ApiError::unavailable())?;
     }
-    let adapter = if portal {
+    // The reseller pages are captured through the same seam; their health is tracked separately
+    // and never fences the merchant portal's payment links.
+    if reseller {
+        st.ledger.health().begin(RESELLER_SOURCE, &attempt, now).map_err(|_| ApiError::unavailable())?;
+    }
+    let adapter = if portal || reseller {
         match st.adapter() {
             Ok(a) => Some(a),
             Err(e) => {
-                portal_failed(st, &attempt, "adapter_unavailable");
+                if portal {
+                    portal_failed(st, &attempt, "adapter_unavailable");
+                }
+                if reseller {
+                    st.ledger.health().fail(RESELLER_SOURCE, &attempt, st.clock.now(), "adapter_unavailable").ok();
+                }
                 return Err(e);
             }
         }
@@ -101,6 +178,9 @@ pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
             };
             if portal {
                 portal_failed(st, &attempt, &code);
+            }
+            if reseller {
+                st.ledger.health().fail(RESELLER_SOURCE, &attempt, st.clock.now(), &code).ok();
             }
             return Err(api);
         }
@@ -147,6 +227,9 @@ pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
             if portal {
                 portal_failed(st, &attempt, "publish_failed");
             }
+            if reseller {
+                st.ledger.health().fail(RESELLER_SOURCE, &attempt, st.clock.now(), "publish_failed").ok();
+            }
             return Err(e.into());
         }
     };
@@ -154,6 +237,9 @@ pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
     if portal {
         // Success clears the failure only after publication and a later durable fresh revision.
         st.ledger.health().succeed(PORTAL_SOURCE, &attempt, &pb, captured_at.unwrap_or(now), done).map_err(|_| ApiError::unavailable())?;
+    }
+    if reseller {
+        st.ledger.health().succeed(RESELLER_SOURCE, &attempt, &pb, captured_at.unwrap_or(now), done).map_err(|_| ApiError::unavailable())?;
     }
     let others: &[&str] = match kind {
         BatchKind::Baseline => &["chat:whatsapp", "chat:platform", "procurement"],
@@ -165,6 +251,40 @@ pub async fn ingest(st: &AppState, idem: &str, body: &Bytes) -> Reply {
         let h = st.ledger.health();
         h.begin(src, &a, now).and_then(|_| h.succeed(src, &a, &pb, now, done)).map_err(|_| ApiError::unavailable())?;
     }
+    Ok((
+        StatusCode::OK,
+        json!({
+            "batch_id": pb.batch_id, "snapshot": pb.snapshot, "submitted_at": pb.submitted_at.to_rfc3339(),
+            "captured_at": pb.captured_at.map(|c| c.to_rfc3339()), "imported": pb.counts, "new_review_cases": pb.new_review_cases,
+        }),
+    ))
+}
+
+/// `{"batch":"tourism_transcript","text":...}`: operator-supplied transcript text through the same
+/// parser and publish path as the bundled export. No capture and no source health: the text is
+/// operator input, not a portal. Unparseable text is 422; the text itself never reaches an error
+/// or the log. Other batches reject the transcript fields (400): an application request can never
+/// mutate the graph by supplying text.
+async fn transcript_ingest(st: &AppState, req: &Req, prev: Option<&Graph>, idem: &str) -> Reply {
+    let Some(text) = req.text.as_deref().filter(|t| !t.trim().is_empty()) else { return Err(ApiError::bad_request()) };
+    let default_order_key = default_order_key(req.platform.as_deref(), req.booking_ref.as_deref())?;
+    let speakers = req.speakers.iter().filter_map(|(k, v)| (k.len() <= 40 && matches!(v.as_str(), "customer" | "agent")).then(|| (k.clone(), v.clone()))).collect();
+    let now = st.clock.now();
+    let mut ctx = BatchContext::new(now, format!("batch-{:02}", st.ledger.published().len() + 1), &st.settings.token_secret);
+    ctx.evidence = Some(&st.evidence);
+    ctx.known = known(prev);
+    let input = TourismTranscript { text, default_order_key, products: tour_products(prev), speaker_roles: speakers };
+    let staged = match build_tourism_transcript_batch(&input, &prior_claims(prev), idem, &ctx) {
+        Ok(s) => s,
+        Err(IngestError::Source { .. }) => return Err(ApiError::invalid_capture()),
+        Err(IngestError::Capture(c)) => return Err(if c.code == "portal_unavailable" || c.code.starts_with("provider_") { ApiError::source_failed() } else { ApiError::invalid_capture() }),
+        Err(_) => return Err(ApiError::invalid_capture()),
+    };
+    let (dn, de) = initial_drafts(prev, &staged, &now.to_rfc3339());
+    let mut staged = staged;
+    staged.nodes.extend(dn);
+    staged.edges.extend(de);
+    let pb: PublishedBatch = st.ledger.publish(staged).await?;
     Ok((
         StatusCode::OK,
         json!({

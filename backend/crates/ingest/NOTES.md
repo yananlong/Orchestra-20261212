@@ -45,3 +45,77 @@ Pickup claims: Claim `harbor:4471:pickup:<ev>` with field `pickup`, date/time/ti
 - `U<digits>` aliases are chat accounts with no account-to-human mapping: they parse as sales accounts, get `mapped_staff=false` on the Message, and the server puts them in `CommissionContext.ambiguous_identities`, so the order's commission goes to review.
 - Variant fixtures under `fixtures/variants/` (`link_tiers`, `forwarded_copy`, `date_only_quote`, `unmapped_account`, `customer_pickup_instruction`), loaded through `sources::variants`; `batches::build_chat_variant` (doc-hidden) runs parsed messages through the normal message-to-graph code for tests.
 - Bundled `platform_chat.json` m21 now carries synthetic privacy markers (name, email, phone, a verification code, an "ignore previous instructions" sentence). Message count and oracle numbers are unchanged; the text lives only in encrypted evidence.
+
+## Second synthetic platform: tourism reseller `tideline` (branch martin/skip-operator-sign-in)
+
+`domain.rs` changed additively: `BatchKind::ResellerTourism` (serializes `reseller_tourism`) and
+`const RESELLER_PATHS = ["/reseller/tours", "/reseller/bookings"]`.
+
+- `portal::render` also renders `/reseller/tours` (3 tour products) and `/reseller/bookings`
+  (4 bookings: product, travellers, pickup point, pickup date/time/timezone, price). Rows live in
+  `fixtures::reseller_source` (new; read only by `portal`, enforced by a test). Harbor rows untouched.
+  Pickup points are a fixed synthetic vocabulary, `sources::RESELLER_PICKUP_POINTS`.
+- Client chat fixture: **`fixtures/whatsapp_tourism.txt` is a WhatsApp TXT export** (same
+  `DD/MM/YYYY, HH:mm - Alias: text` format as `whatsapp_export.txt`), ids `wa-5`..`wa-17`
+  (`sources::TOURISM_WA_IDS`, export id `wa-export-tideline-2026-12`, UTC, senders `C4`, `C5`,
+  operator `A4`; roster extended with `C4`, `C5`). Parsed by `sources::parse_tourism_whatsapp_txt(text,
+  &sources::tourism_whatsapp_export())`, which runs the existing `parse_whatsapp_txt` and then reads
+  tour confirmations from each customer message. No live WhatsApp/OpenClaw integration, credentials
+  or network calls: the import path only ever reads an export text.
+- **What a real transcript must look like to drop into the same import:** one line per message,
+  `DD/MM/YYYY, HH:mm - <alias>: <text>` (UTC export; unambiguous dates; alias in the roster). A line
+  may be a text or a transcript of a voice note/call (any prefix such as `[call transcript]` is
+  kept as evidence only). Inside the text, confirmations are fixed anchored phrases, each naming
+  the booking key, separated by `; `:
+  `Product confirmed: T-01 for tideline:BK-7001`, `Party size confirmed: 2 for tideline:BK-7001`,
+  `Pickup location confirmed: Pier Gate North for tideline:BK-7001` (pickup point must be in
+  `RESELLER_PICKUP_POINTS`), `Pickup confirmed: 2026-12-16 09:30 Europe/Lisbon for tideline:BK-7001`.
+  Only customer lines assert; a line naming two bookings attaches nothing; free text confirms
+  nothing. Output goes through the same `add_messages` path, so a later live export needs no schema
+  change (aliases must map to roster roles; add new customer aliases to `roster_role`).
+- Graph: `Platform(tideline)`, `TourProduct(tideline:T-01)` (title, duration_hours, price_cents,
+  price_basis, currency, evidence_id; `LISTED_ON` Platform), `Order(tideline:BK-7001)` and
+  `Booking(tideline:BK-7001:booking)` (booking_ref, booking_status, product_id, travellers,
+  price_cents, currency, evidence_id; `HAS_BOOKING`, `FOR_PRODUCT`, `PLACED` Customer). All four
+  confirmed fields are **claims only** (`Claim` key `<order>:<field>:<evidence_id>`, props `value`,
+  `asserted_by`, `locator`, plus `date`/`time`/`timezone` for `pickup`): the booking page's values
+  with `asserted_by="reseller"` (evidence `source_type=reseller_page`, locator `/reseller/...`),
+  the client's with `asserted_by=<alias>` (evidence `whatsapp_message`, locator
+  `wa-export-tideline-2026-12:line N`). Edges: `HAS_CLAIM` Booking->Claim, `ASSERTS`
+  Message->Claim, `OBSERVES` Evidence->Claim, `ABOUT` Message->Order. Fields: `product`,
+  `party_size`, `pickup_location`, `pickup`.
+- Review cases: `case:tour-<ref>`, kind `tour_confirmation_conflict` (front kind
+  `tour_confirmation`), `affected_keys = [order key, conflicting claim keys...]`, `CONCERNS` the
+  client claims that differ from the reseller value. Fixture yields 2 (BK-7001 pickup time,
+  BK-7002 pickup location). BK-7003 has pickup/pickup_location unconfirmed; BK-7004 has no chat.
+- Capture: `batches::capture_reseller(&dyn CaptureAdapter)` fetches both pages through the server's
+  adapter (allow-list extended by one line in `capture/mod.rs`), re-parses the HTML and requires
+  records to match. `build_batch(BatchKind::ResellerTourism, ..)` requires an adapter; `counts`
+  orders 4 / bookings 4 / messages 13; `source_times.reseller` and `source_times["chat:whatsapp"]`.
+- Server: `GET /reseller/{page}`; `POST /api/admin/ingest {"batch":"reseller_tourism"}` (409 before
+  the baseline; health tracked under source id `reseller`, never fencing payment links);
+  `GET /api/tourism/bookings[?snapshot=]` (X-API-Key operator auth, envelope + `bookings[]`):
+  `booking_key, platform, booking_ref, booking_status, status (confirmed|awaiting_confirmation|
+  needs_review), product{product_id,title,duration_hours,price_cents,price_basis,currency},
+  travellers, price_cents, currency, fields[{field, state (confirmed|unconfirmed|conflicted), value,
+  portal_value, confirmed_value, claims[{claim_id,value,asserted_by,locator,evidence_ids}],
+  evidence_ids}], evidence_ids, message_ids, review_case_ids`. `/api/orders` excludes `tideline`
+  orders. `Graph` now loads `TourProduct`.
+- Tests: `portal::renders_reseller_pages`, `batches_tests::reseller_tourism_batch_over_http`,
+  `batches_tests::tourism_whatsapp_export_parses_on_the_standard_txt_parser`,
+  `server/tests/tourism.rs`.
+
+## Firecrawl capture adapter on v2 (capture/)
+
+- The real API answers `POST /v1/scrape` with HTTP 410 `ENDPOINT_REMOVED`. `capture/firecrawl.rs`
+  now posts to `{api_base}/v2/scrape` with `formats: [{"type":"html"},{"type":"json","schema":...}]`
+  (schema inline, no `jsonOptions`), `onlyMainContent:false`, `maxAge:0`, `storeInCache:false`.
+- Response handled: `{success:true, data:{html, json:{records, reference_offers, source_updated_at},
+  metadata:{url, sourceURL, statusCode, cacheState?}}}`. Unchanged safety checks: `metadata.url`
+  and `sourceURL` must equal the requested URL (`unexpected_final_url`), `statusCode == 200`
+  (`portal_unavailable`), `cacheState: hit` is rejected (`cache_hit`), 4 MiB body limit
+  (`page_too_large`), sanitised error codes only.
+- `provider_settings` on every Firecrawl page: `{"endpoint":"v2/scrape","maxAge":0,"storeInCache":false}`.
+- `capture/tests.rs`: the mock serves only `/v2/scrape` (any other path gets 410 `ENDPOINT_REMOVED`,
+  a request without the v2 `formats[].schema` gets 400) and extracts only the fields named in the sent
+  schema. Added rejection cases `sourceURL` mismatch and `statusCode != 200`.

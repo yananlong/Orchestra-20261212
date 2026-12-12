@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import type {
   Candidate, Claim, Classification, ClassificationItem, DecisionBody, DecisionRecord, Draft, GroupedBill,
 } from '../api/types';
-import { formatMoney, humanize, parseEuroToCents } from '../lib/format';
+import { claimWhen, formatMoney, humanize, parseEuroToCents } from '../lib/format';
 import { useAction } from '../lib/hooks';
 import { ErrorNote, EvidenceChecks, Field, StatusPill } from './ui';
 
@@ -72,10 +72,13 @@ export function DraftEditor({
 // ---------------------------------------------------------------- decision result
 export function DecisionResult({ d }: { d: DecisionRecord }) {
   return (
-    <p className="note note-ok" role="status">
-      Decision recorded: {humanize(d.kind)} · version {d.version} · reviewer {d.reviewer}. ID {d.decision_id}.
-      {d.approved_value ? ` Value ${d.approved_value.date ?? ''} ${d.approved_value.time ?? ''} ${d.approved_value.timezone ?? ''}.` : ''}
-    </p>
+    <div className="note note-ok" role="status">
+      <p><strong>Saved.</strong> Your decision has been recorded. <Link to="/">Back to the review queue</Link></p>
+      <p className="small">
+        Decision recorded: {humanize(d.kind)} · version {d.version} · reviewer {d.reviewer}. ID {d.decision_id}.
+        {d.approved_value ? ` Value ${d.approved_value.date ?? ''} ${d.approved_value.time ?? ''} ${d.approved_value.timezone ?? ''}.` : ''}
+      </p>
+    </div>
   );
 }
 
@@ -84,42 +87,82 @@ export function PickupForm({
   caseId, claims, dependencyRevision, readOnly, onDone, onReload,
 }: { caseId: string; claims: Claim[]; dependencyRevision: string; readOnly: boolean; onDone: () => void; onReload?: () => void }) {
   const first = claims[0];
+  // The reader picks one of the claims already on screen (or enters another time).
+  const [choice, setChoice] = useState<string>('');
   const [date, setDate] = useState(first?.date ?? '');
   const [time, setTime] = useState('');
   const [tz, setTz] = useState(first?.timezone ?? 'Europe/Paris');
-  const [cited, setCited] = useState<string[]>([]);
-  const [why, setWhy] = useState('');
+  const [note, setNote] = useState('');
+  const [step, setStep] = useState<'choose' | 'confirm'>('choose');
   const act = useAction();
   const [done, setDone] = useState<DecisionRecord | null>(null);
-  const allCited = claims.every((c) => c.evidence_ids.every((e) => cited.includes(e)));
-  const valid = !!date && !!time && !!tz && allCited && why.trim().length > 0;
+  const chosen = claims.find((c) => c.claim_id === choice);
+  const value = choice === 'other'
+    ? { date, time, timezone: tz }
+    : chosen ? { date: chosen.date ?? '', time: chosen.time ?? '', timezone: chosen.timezone ?? tz } : null;
+  const valid = !!value && !!value.date && !!value.time && !!value.timezone;
+  // Both claims are always cited: the decision is made with both in view.
+  const cited = claims.flatMap((c) => c.evidence_ids);
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!valid) return;
-    const body: DecisionBody = { kind: 'pickup_resolution', approved_value: { date, time, timezone: tz }, evidence_ids: cited, rationale: why.trim(), dependency_revision: dependencyRevision };
+    if (!valid || !value) return;
+    const rationale = note.trim() || (chosen ? `Chose the ${chosen.source_label} time after reviewing both claims.` : 'Entered a different time after reviewing both claims.');
+    const body: DecisionBody = { kind: 'pickup_resolution', approved_value: value, evidence_ids: cited, rationale, dependency_revision: dependencyRevision };
     const r = await act.run(() => api.decide(caseId, body));
     if (r) { setDone(r); onDone(); }
   }
   if (readOnly) return <ReadOnlyNote />;
+  const when = value ? claimWhen(value) : '';
+  if (done) {
+    return (
+      <div aria-labelledby="pickup-h">
+        <h3 id="pickup-h">Pickup confirmed</h3>
+        <p className="note note-ok" role="status"><strong>Pickup is confirmed as {when}.</strong> The other claim stays on record.</p>
+        <DecisionResult d={done} />
+      </div>
+    );
+  }
   return (
     <form onSubmit={submit} aria-labelledby="pickup-h">
-      <h3 id="pickup-h">Pickup decision</h3>
-      <p className="muted">Until you decide, the pickup stays unconfirmed. This does not approve invoice I1 or release its commission hold.</p>
-      <div className="form-row">
-        <Field label="Date">{(id) => <input id={id} type="date" value={date} onChange={(e) => setDate(e.target.value)} required />}</Field>
-        <Field label="Time">{(id) => <input id={id} type="time" value={time} onChange={(e) => setTime(e.target.value)} required />}</Field>
-        <Field label="Timezone">{(id) => <input id={id} value={tz} onChange={(e) => setTz(e.target.value)} required />}</Field>
-      </div>
-      <EvidenceChecks
-        legend="Evidence citations (cite both claims)"
-        options={claims.flatMap((c) => c.evidence_ids.map((e) => ({ id: e, label: `${c.source_label} (${e})` })))}
-        selected={cited} onChange={setCited}
-      />
-      <Field label="Rationale">{(id) => <textarea id={id} rows={3} value={why} onChange={(e) => setWhy(e.target.value)} required />}</Field>
-      {!allCited ? <p className="muted">Cite both claims to enable approval.</p> : null}
-      <button type="submit" className="primary" disabled={!valid || act.busy}>{act.busy ? 'Recording…' : 'Approve pickup value'}</button>
+      <h3 id="pickup-h">Which pickup time is right?</h3>
+      <p className="muted">Until you decide, the pickup stays unconfirmed. This only confirms the pickup time. It does not approve the supplier invoice or release the commission hold.</p>
+      {step === 'choose' ? (
+        <>
+          <fieldset className="choices">
+            <legend>Choose one</legend>
+            {claims.map((c) => (
+              <label key={c.claim_id} className="choice">
+                <input type="radio" name="pickup-choice" value={c.claim_id} checked={choice === c.claim_id} onChange={() => setChoice(c.claim_id)} />
+                <span><strong>{claimWhen(c)}</strong><span className="muted"> · {c.source_label}</span></span>
+              </label>
+            ))}
+            <label className="choice">
+              <input type="radio" name="pickup-choice" value="other" checked={choice === 'other'} onChange={() => setChoice('other')} />
+              <span><strong>A different time</strong></span>
+            </label>
+          </fieldset>
+          {choice === 'other' ? (
+            <div className="form-row">
+              <Field label="Date">{(id) => <input id={id} type="date" value={date} onChange={(e) => setDate(e.target.value)} required />}</Field>
+              <Field label="Time">{(id) => <input id={id} type="time" value={time} onChange={(e) => setTime(e.target.value)} required />}</Field>
+              <Field label="Timezone" hint="For example Europe/Paris">{(id) => <input id={id} value={tz} onChange={(e) => setTz(e.target.value)} required />}</Field>
+            </div>
+          ) : null}
+          <Field label="Note (optional)">{(id) => <textarea id={id} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
+          {!valid ? <p className="muted">Choose a time to continue.</p> : null}
+          <button type="button" className="primary" disabled={!valid} onClick={() => setStep('confirm')}>Review your choice</button>
+        </>
+      ) : (
+        <div className="confirm" role="group" aria-label="Confirm pickup time">
+          <p><strong>Confirm the pickup as {when}?</strong></p>
+          <p>{chosen ? `This follows the ${chosen.source_label}.` : 'This is a time you entered yourself.'} Both claims were reviewed, and both stay on record.</p>
+          <div className="actions">
+            <button type="submit" className="primary" disabled={act.busy}>{act.busy ? 'Saving…' : 'Confirm pickup time'}</button>
+            <button type="button" onClick={() => setStep('choose')} disabled={act.busy}>Go back</button>
+          </div>
+        </div>
+      )}
       <ErrorNote error={act.error} onRetry={onReload} />
-      {done ? <DecisionResult d={done} /> : null}
     </form>
   );
 }
@@ -167,6 +210,15 @@ export function CitedDecision({
       ) : null}
       <EvidenceChecks legend="Evidence citations" options={evidenceOptions} selected={cited} onChange={setCited} />
       <Field label="Rationale">{(id) => <textarea id={id} rows={3} value={why} onChange={(e) => setWhy(e.target.value)} required />}</Field>
+      {!valid ? (
+        <p className="muted">
+          To continue: {[
+            !cited.length && 'tick the evidence you relied on',
+            kind === 'identity_mapping' && !cand && 'choose the identity',
+            !why.trim() && 'write a short reason',
+          ].filter(Boolean).join(', ')}.
+        </p>
+      ) : null}
       <button type="submit" className="primary" disabled={!valid || act.busy}>{act.busy ? 'Recording…' : submitLabel}</button>
       <ErrorNote error={act.error} onRetry={onReload} />
       {done ? (
@@ -306,6 +358,11 @@ export function ClassifyForm({
       ))}
       <p role="status">Counted: {counted.join(', ') || 'none yet'}. Excluded: {excluded.join(', ') || 'none'}. No row is deleted.</p>
       <Field label="Rationale">{(id) => <textarea id={id} rows={2} value={why} onChange={(e) => setWhy(e.target.value)} />}</Field>
+      {!complete || !why.trim() ? (
+        <p className="muted">
+          To continue: {[!complete && 'choose an option for every row', !why.trim() && 'write a short reason'].filter(Boolean).join(', ')}.
+        </p>
+      ) : null}
       <button type="submit" className="primary" disabled={!complete || !why.trim() || act.busy}>Approve classification</button>
       <ErrorNote error={act.error} onRetry={onReload} />
       {done ? <DecisionResult d={done} /> : null}

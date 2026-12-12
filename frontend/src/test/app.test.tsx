@@ -149,3 +149,44 @@ describe('allocation form', () => {
     await waitFor(() => expect(btn).toBeDisabled());
   });
 });
+
+describe('pickup decision flow', () => {
+  const claims = [
+    { claim_id: 'portal', field: 'pickup', value: null, date: '2026-12-15', time: '09:00', timezone: 'Europe/Paris', source_label: 'Merchant portal', evidence_ids: ['ev-a'], state: 'unconfirmed' },
+    { claim_id: 'wa', field: 'pickup', value: null, date: '2026-12-15', time: '09:30', timezone: 'Europe/Paris', source_label: 'Supplier message (S1)', evidence_ids: ['ev-b'], state: 'unconfirmed' },
+  ];
+  const record = { decision_id: 'd1', kind: 'pickup_resolution', version: 1, reviewer: 'demo', evidence_ids: ['ev-a', 'ev-b'], approved_value: { date: '2026-12-15', time: '09:30', timezone: 'Europe/Paris' } };
+
+  it('needs a choice, then a confirmation, and cites both claims', async () => {
+    const decide = vi.spyOn(api, 'decide').mockResolvedValue(record as never);
+    render(<MemoryRouter><PickupForm caseId="pickup-4471" claims={claims} dependencyRevision="r1" readOnly={false} onDone={() => {}} /></MemoryRouter>);
+    const review = screen.getByRole('button', { name: 'Review your choice' });
+    expect(review).toBeDisabled();
+    await userEvent.click(screen.getByRole('radio', { name: /09:30 on 15 Dec 2026/ }));
+    expect(review).toBeEnabled();
+    await userEvent.click(review);
+    expect(decide).not.toHaveBeenCalled();
+    expect(screen.getByText(/Confirm the pickup as 09:30 on 15 Dec 2026/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm pickup time' }));
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(decide.mock.calls[0][1]).toMatchObject({
+      kind: 'pickup_resolution',
+      approved_value: { date: '2026-12-15', time: '09:30', timezone: 'Europe/Paris' },
+      evidence_ids: ['ev-a', 'ev-b'],
+      dependency_revision: 'r1',
+    });
+    expect((decide.mock.calls[0][1] as { rationale: string }).rationale.length).toBeGreaterThan(0);
+    expect(await screen.findByText(/Pickup is confirmed as 09:30 on 15 Dec 2026/)).toBeInTheDocument();
+    expect(screen.getByText(/Decision recorded: Pickup resolution/)).toBeInTheDocument();
+  });
+
+  it('lets the reader go back without recording anything', async () => {
+    const decide = vi.spyOn(api, 'decide');
+    render(<MemoryRouter><PickupForm caseId="pickup-4471" claims={claims} dependencyRevision="r1" readOnly={false} onDone={() => {}} /></MemoryRouter>);
+    await userEvent.click(screen.getByRole('radio', { name: /09:00/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Review your choice' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Go back' }));
+    expect(screen.getByRole('button', { name: 'Review your choice' })).toBeInTheDocument();
+    expect(decide).not.toHaveBeenCalled();
+  });
+});

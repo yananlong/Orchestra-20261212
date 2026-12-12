@@ -9,7 +9,7 @@ pub type M = Map<String, Value>;
 
 const LABELS: &[&str] = &[
     "Order", "Booking", "Payment", "Claim", "Evidence", "ReviewCase", "PurchaseOrder", "Invoice", "InvoiceLine", "Message",
-    "Decision", "Draft", "KnowledgeRule", "RuleApplication", "Allocation", "ServiceLine",
+    "Decision", "Draft", "KnowledgeRule", "RuleApplication", "Allocation", "ServiceLine", "TourProduct",
 ];
 const RELS: &[&str] = &["FOR_ORDER", "CONCERNS", "CANDIDATE_FOR", "REFERENCES"];
 

@@ -68,3 +68,65 @@ export function marginText(kind: string, cents: number | null): string {
   if (cents === null || kind === 'unknown') return 'Unknown';
   return `${humanize(kind)} ${formatMoney(cents)}`;
 }
+
+// ---- plain-language helpers for non-technical readers ----
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "2026-12-15" -> "15 Dec 2026". Unparseable input is returned unchanged. */
+export function formatDay(date: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date ?? '');
+  if (!m) return date ?? 'Unknown';
+  return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+}
+
+/** A readable local time such as "12 Dec, 16:37". Never shows seconds or a zone code. */
+export function friendlyTime(iso: string | null | undefined): string {
+  if (!iso) return 'not yet';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'not yet';
+  const day = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${day}, ${hh}:${mm}`;
+}
+
+/** A pickup or similar claim as a sentence fragment: "09:30 on 15 Dec 2026 (Europe/Paris)". */
+export function claimWhen(c: { date?: string | null; time?: string | null; timezone?: string | null; value?: string | null }): string {
+  if (c.time && c.date) return `${c.time} on ${formatDay(c.date)}${c.timezone ? ` (${c.timezone})` : ''}`;
+  return c.value ?? 'Unknown';
+}
+
+const TIER_TEXT: Record<string, string> = {
+  EXACT_ORDER_LEVEL: 'Exact match to the booking',
+  SUPPORTED_PARTIAL: 'Partly supported',
+};
+/** The evidence tier in words. Unknown codes are humanised, never hidden. */
+export function tierText(t: string | null | undefined): string {
+  if (!t) return 'Not stated';
+  return TIER_TEXT[t] ?? humanize(t.toLowerCase());
+}
+
+const SOURCE_ERROR_TEXT: Record<string, string> = {
+  provider_unavailable: "We couldn't reach this source, so figures from it may be out of date.",
+  login_required: 'This source needs a fresh sign-in before we can read it.',
+  blocked: 'This source is blocking our access.',
+};
+/** A failed source in words. Falls back to the original text rather than inventing a reason. */
+export function plainSourceError(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return SOURCE_ERROR_TEXT[code] ?? humanize(code);
+}
+
+const CASE_PLAIN: Record<string, string> = {
+  pickup: 'Two sources give different pickup times. Decide which one is right.',
+  unit_meaning: "The supplier's invoice counts in “units”. Decide what one unit means.",
+  grouped_bill: 'One supplier invoice covers more than one booking. Decide which part belongs to which booking.',
+  duplicate_bundle: 'Some rows may describe the same service. Decide which ones count.',
+  invoice_mismatch: "The supplier's invoice differs from the agreed amount. Review the evidence and prepare a question for the supplier.",
+  identity: 'Check that an invoice line belongs to the right booking.',
+};
+/** One plain sentence for what a case is asking the reader to do, by case kind. */
+export function casePlain(kind: string | null | undefined): string | null {
+  return (kind && CASE_PLAIN[kind]) || null;
+}

@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { MOCK, describeError, isStale } from '../api/client';
 import type { Envelope, Evidence, Freshness } from '../api/types';
-import { formatMoney, formatTime, humanize, shortHash } from '../lib/format';
+import { formatMoney, formatTime, friendlyTime, humanize, shortHash, tierText } from '../lib/format';
 
 export function Money({ cents, label }: { cents: number | null | undefined; label?: string }) {
   const unknown = cents === null || cents === undefined;
@@ -55,18 +55,31 @@ export function MockBadge() {
 export function ContextBar({ env }: { env: Envelope | null }) {
   if (!env) return null;
   const historical = env.freshness === 'historical';
+  const updated = friendlyTime(env.captured_at ?? env.submitted_at);
   return (
     <div className="context" aria-label="Selected snapshot">
-      <span>{historical ? 'Historical' : 'Latest'} · <code title={env.snapshot ?? undefined}>{shortHash(env.snapshot)}</code></span>
-      <span>Submitted {formatTime(env.submitted_at)}</span>
-      <span>Portal captured {formatTime(env.captured_at)}</span>
-      <FreshnessBadge value={env.freshness} />
+      {env.freshness === 'stale' ? (
+        <p className="note note-pending" role="status">
+          <strong>Some of this information may be out of date.</strong> Last update: {updated}. The review queue shows which source is affected.
+        </p>
+      ) : null}
+      {env.freshness === 'fresh' ? <p className="status-line">Showing the latest information. Updated {updated}.</p> : null}
+      {env.freshness === 'empty' ? <p className="status-line">Nothing has been captured yet.</p> : null}
       {historical ? (
         <p className="note note-pending" role="status">
           Historical view of {env.snapshot}. Read-only: write actions are hidden or disabled.{' '}
           <Link to="?">Return to latest</Link>
         </p>
       ) : null}
+      <details className="tech">
+        <summary>Technical details</summary>
+        <div className="tech-body">
+          <span>{historical ? 'Historical' : 'Latest'} · <code title={env.snapshot ?? undefined}>{shortHash(env.snapshot)}</code></span>
+          <span>Submitted {formatTime(env.submitted_at)}</span>
+          <span>Portal captured {formatTime(env.captured_at)}</span>
+          <FreshnessBadge value={env.freshness} />
+        </div>
+      </details>
     </div>
   );
 }
@@ -96,11 +109,13 @@ function EvidenceItem({ e }: { e: Evidence }) {
   return (
     <li>
       <div className="evidence-head">
-        <strong>{e.evidence_id}</strong> <span className="muted">{humanize(e.source_type)} · {e.locator}</span>
+        <strong>{humanize(e.source_type).replace(/^Whatsapp/, 'WhatsApp')}</strong> <span className="muted">· {e.locator}</span>
       </div>
       <div className="muted">
-        Source time {formatTime(e.source_time, e.precision)} · observed {formatTime(e.observed_at)}
-        {e.tier ? ` · tier ${e.tier}` : ''}
+        Seen {friendlyTime(e.observed_at)}{e.tier ? ` · ${tierText(e.tier)}` : ''}
+      </div>
+      <div className="muted small">
+        Reference <code>{e.evidence_id}</code> · source time {formatTime(e.source_time, e.precision)}
       </div>
       <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className="link-button">
         {open ? 'Hide extract' : 'Show extract'}

@@ -8,9 +8,12 @@ export function Layout() {
   const nav: [string, string][] = [
     ['/', 'Review queue'],
     ['/orders', 'Orders'],
+    ['/events', 'Test links'],
+  ];
+  // Setup and history tools sit apart from the everyday pages.
+  const tools: [string, string][] = [
     ['/compare', 'Compare snapshots'],
     ['/memory', 'Company memory'],
-    ['/events', 'Test links'],
     ['/ingest', 'Ingest'],
   ];
   return (
@@ -31,6 +34,12 @@ export function Layout() {
         <nav aria-label="Primary" className="shell nav">
           {nav.map(([to, label]) => (
             <NavLink key={to} to={to === '/compare' || to === '/ingest' ? to : withSnapshot(to)} end={to === '/'}>
+              {label}
+            </NavLink>
+          ))}
+          <span className="nav-group muted">More tools</span>
+          {tools.map(([to, label]) => (
+            <NavLink key={to} to={to === '/compare' || to === '/ingest' ? to : withSnapshot(to)} end={false} className="nav-tool">
               {label}
             </NavLink>
           ))}

@@ -26,6 +26,8 @@ pub struct Settings {
     /// booking_ref -> synthetic verification code.
     pub demo_codes: BTreeMap<String, String>,
     pub frontend_dist: Option<PathBuf>,
+    /// Directory of the static tourism site (default: `../catalogue-site` or `catalogue-site` beside the cwd).
+    pub tourism_site: Option<PathBuf>,
     pub gateway_url: Option<String>,
     pub gateway_token: Option<String>,
     /// Date on which settlement due states are evaluated (docs: 2026-12-12).
@@ -68,6 +70,9 @@ impl Settings {
             firecrawl_key,
             demo_codes,
             frontend_dist: std::env::var("PECUNIA_FRONTEND_DIST").ok().map(PathBuf::from),
+            tourism_site: std::env::var("PECUNIA_TOURISM_SITE").ok().map(PathBuf::from).or_else(|| {
+                [std::path::PathBuf::from("../catalogue-site"), std::path::PathBuf::from("catalogue-site")].into_iter().find(|p| p.join("index.html").exists())
+            }),
             gateway_url: std::env::var("PECUNIA_GATEWAY_URL").ok().filter(|v| !v.is_empty()),
             gateway_token: std::env::var("PECUNIA_GATEWAY_TOKEN").ok().filter(|v| !v.is_empty()),
             eval_date: std::env::var("PECUNIA_EVAL_DATE")

@@ -255,46 +255,62 @@ async fn redirects_are_rejected() {
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Good,
+    /// `metadata.url` is not the requested page.
     WrongUrl,
+    /// `metadata.sourceURL` is not the requested page.
+    WrongSource,
+    /// `metadata.statusCode` is not 200.
+    BadStatus,
+    /// `metadata.cacheState` reports a cache hit.
     CacheHit,
-    NoJson,
+    /// `data.html` is absent.
+    NoHtml,
+    /// `success:false` on an HTTP 200.
     Failure,
 }
 
+/// Mock of the Firecrawl v2 scrape endpoint: answers only `/v2/scrape`, and only a request that
+/// carries the v2 `formats` list; anything else is refused like the real API refuses the removed
+/// v1 endpoint.
 async fn firecrawl_mock(mode: Mode) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
     let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
     let s2 = seen.clone();
-    let app = Router::new().route(
-        "/v1/scrape",
-        post(move |headers: axum::http::HeaderMap, Json(body): Json<Value>| {
-            let seen = s2.clone();
-            async move {
-                let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
-                seen.lock().unwrap().push((auth, body.clone()));
-                let url = body["url"].as_str().unwrap().to_owned();
-                let path = url.strip_prefix("http://portal.example").unwrap().to_owned();
-                if mode == Mode::Failure {
-                    return Json(json!({"success": false, "error": "boom"}));
+    let app = Router::new()
+        .route(
+            "/v2/scrape",
+            post(move |headers: axum::http::HeaderMap, Json(body): Json<Value>| {
+                let seen = s2.clone();
+                async move {
+                    let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+                    seen.lock().unwrap().push((auth, body.clone()));
+                    let formats = body["formats"].as_array().filter(|f| !f.is_empty()).ok_or((StatusCode::BAD_REQUEST, Json::<Value>(json!({"success": false}))))?;
+                    if !formats.iter().any(|f| f["type"] == "html") {
+                        return Err((StatusCode::BAD_REQUEST, Json::<Value>(json!({"success": false}))));
+                    }
+                    let url = body["url"].as_str().unwrap().to_owned();
+                    let path = url.strip_prefix("http://portal.example").unwrap().to_owned();
+                    if mode == Mode::Failure {
+                        return Ok::<_, (StatusCode, Json<Value>)>(Json(json!({"success": false, "error": "boom"})));
+                    }
+                    let html = crate::portal::render(&path).unwrap();
+                    let source = if mode == Mode::WrongSource { "https://evil.example/merchant/orders".to_owned() } else { url.clone() };
+                    let meta_url = if mode == Mode::WrongUrl { "https://evil.example/merchant/orders".to_owned() } else { url.clone() };
+                    let mut meta = json!({"url": meta_url, "sourceURL": source, "statusCode": if mode == Mode::BadStatus { 503 } else { 200 }});
+                    if mode == Mode::CacheHit {
+                        meta["cacheState"] = json!("hit");
+                    }
+                    let mut data = json!({"html": html, "metadata": meta});
+                    if mode == Mode::NoHtml {
+                        data.as_object_mut().unwrap().remove("html");
+                    }
+                    Ok(Json(json!({"success": true, "data": data})))
                 }
-                let html = crate::portal::render(&path).unwrap();
-                let p = parse_page(&html).unwrap();
-                let json = json!({"records": p.records, "reference_offers": p.reference_offers, "source_updated_at": p.source_updated_at});
-                let meta_url = if mode == Mode::WrongUrl { "https://evil.example/merchant/orders".to_owned() } else { url.clone() };
-                let mut meta = json!({"url": meta_url, "sourceURL": url, "statusCode": 200});
-                if mode == Mode::CacheHit {
-                    meta["cacheState"] = json!("hit");
-                }
-                let mut data = json!({"html": html, "json": json, "metadata": meta});
-                if mode == Mode::NoJson {
-                    data.as_object_mut().unwrap().remove("json");
-                }
-                Json(json!({"success": true, "data": data}))
-            }
-        }),
-    );
+            }),
+        )
+        .fallback(|| async { (StatusCode::GONE, Json(json!({"success": false, "error": "ENDPOINT_REMOVED"}))) });
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap(); });
     (base, seen)
 }
 
@@ -303,28 +319,34 @@ async fn firecrawl_against_mock() {
     let (api, seen) = firecrawl_mock(Mode::Good).await;
     let cap = FirecrawlCapture::new(&api, "fc-test-key", "http://portal.example/");
     let caps = capture_portal(&cap).await.unwrap();
-    assert_eq!(caps.len(), 3);
+    assert_eq!(caps.len(), PORTAL_PATHS.len());
     let o = &caps[O];
     assert_eq!(o.provider, CaptureProvider::Firecrawl);
-    assert_eq!(o.provider_settings["maxAge"], json!(0));
+    assert_eq!(o.provider_settings, json!({"endpoint": "v2/scrape", "maxAge": 0, "storeInCache": false}));
     assert!(!o.acquisition.exact);
     assert_eq!(o.final_url, "http://portal.example/merchant/orders");
     let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 3);
-    let (auth, body) = &seen[0];
-    assert_eq!(auth, "Bearer fc-test-key");
-    assert_eq!(body["maxAge"], json!(0));
-    assert_eq!(body["formats"], json!(["html", "json"]));
-    assert!(body["jsonOptions"]["schema"]["properties"]["records"]["type"] == json!("array"));
-    assert!(body["jsonOptions"]["schema"]["properties"]["reference_offers"].is_object());
+    assert_eq!(seen.len(), PORTAL_PATHS.len());
+    for (auth, body) in seen.iter() {
+        // v2 request contract
+        assert_eq!(auth, "Bearer fc-test-key");
+        assert_eq!(body["maxAge"], json!(0));
+        assert_eq!(body["storeInCache"], json!(false));
+        assert!(body.get("jsonOptions").is_none(), "v1 jsonOptions must not be sent");
+        let formats = body["formats"].as_array().unwrap();
+        assert_eq!(formats, json!([{"type": "html"}]).as_array().unwrap(), "only the HTML is requested");
+        assert!(body.get("jsonOptions").is_none());
+    }
 }
 
 #[tokio::test]
 async fn firecrawl_rejects_bad_responses() {
     for (mode, want) in [
         (Mode::WrongUrl, "unexpected_final_url"),
+        (Mode::WrongSource, "unexpected_final_url"),
         (Mode::CacheHit, "cache_hit"),
-        (Mode::NoJson, "extraction_missing"),
+        (Mode::BadStatus, "portal_unavailable"),
+        (Mode::NoHtml, "provider_malformed"),
         (Mode::Failure, "provider_failed"),
     ] {
         let (api, _) = firecrawl_mock(mode).await;

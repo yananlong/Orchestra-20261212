@@ -23,10 +23,12 @@ use crate::workflow;
 
 type Q = Query<HashMap<String, String>>;
 
+/// Largest body `POST /api/admin/ingest` accepts (transcript text is capped at 256 KiB inside it).
+pub const TRANSCRIPT_BODY_LIMIT: usize = 256 * 1024 + 4096;
+
 pub fn build_app(st: AppState) -> Router {
     let mut app = Router::new()
         .route("/health", get(health))
-        .route("/api/admin/ingest", post(ingest))
         .route("/api/reviews", get(reviews))
         .route("/api/reviews/{id}", get(review))
         .route("/api/reviews/{id}/draft", put(draft_save))
@@ -42,7 +44,17 @@ pub fn build_app(st: AppState) -> Router {
         .route("/api/voice/payment-link", post(voice::payment_link))
         .route("/test-pay/{token}", get(voice::test_pay))
         .route("/merchant/{page}", get(merchant))
+        .route("/reseller/{page}", get(reseller))
+        .route("/api/tourism/bookings", get(tourism_bookings))
         .route("/api/{*rest}", any(api_not_found));
+    // Operator writes that carry transcript text may be larger than application bodies.
+    let ingest_route = Router::new().route("/api/admin/ingest", post(ingest)).layer(axum::extract::DefaultBodyLimit::max(TRANSCRIPT_BODY_LIMIT));
+    let mut app = app.merge(ingest_route);
+    // The static tourism front end (plain HTML/CSS/JS, no build step), under /catalogue/.
+    let site = st.settings.tourism_site.clone().filter(|d| d.join("index.html").exists());
+    if let Some(d) = site {
+        app = app.route_service("/catalogue/{*file}", ServeDir::new(&d).fallback(ServeFile::new(d.join("index.html"))));
+    }
     let dist = st.settings.frontend_dist.clone().or_else(|| Some(std::path::PathBuf::from("frontend/dist")).filter(|p| p.join("index.html").exists()));
     if let Some(d) = dist.filter(|d| d.join("index.html").exists()) {
         app = app.fallback_service(ServeDir::new(&d).fallback(ServeFile::new(d.join("index.html"))));
@@ -65,6 +77,14 @@ async fn health(State(st): State<AppState>) -> Response {
         axum::Json(json!({"ready": true})).into_response()
     } else {
         (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({"ready": false}))).into_response()
+    }
+}
+
+/// Second synthetic platform (tourism reseller) pages, rendered like the merchant pages.
+async fn reseller(Path(page): Path<String>) -> Response {
+    match pecunia_ingest::portal::render(&format!("/reseller/{page}")) {
+        Some(h) => Html(h).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
@@ -158,7 +178,7 @@ async fn orders_inner(st: &AppState, h: &HeaderMap, snap: Option<&str>) -> Reply
     let r = st.graph(snap).await?;
     let (mut env, freshness) = st.envelope(snap, r.as_ref().map(|x| &x.1));
     let list: Vec<Value> = match &r {
-        Some((g, _)) => order_keys(g).iter().filter_map(|k| orders::summary(g, k, st.settings.eval_date)).collect(),
+        Some((g, _)) => order_keys(g).iter().filter(|k| crate::tourism::is_tourism(g, k) != Some(true)).filter_map(|k| orders::summary(g, k, st.settings.eval_date)).collect(),
         None => vec![],
     };
     let o = env.as_object_mut().unwrap();
@@ -183,6 +203,22 @@ async fn order_inner(st: &AppState, h: &HeaderMap, id: &str, snap: Option<&str>)
     let d = orders::detail(&g, &okey, st.settings.eval_date).ok_or_else(ApiError::not_found)?;
     env.as_object_mut().unwrap().insert("order".into(), d);
     Ok((StatusCode::OK, env))
+}
+
+async fn tourism_bookings(State(st): State<AppState>, h: HeaderMap, Query(q): Q) -> Response {
+    reply(async {
+        operator(&st, &h)?;
+        st.require_ready()?;
+        let r = st.graph(q.get("snapshot").map(String::as_str)).await?;
+        let (mut env, _) = st.envelope(q.get("snapshot").map(String::as_str), r.as_ref().map(|x| &x.1));
+        let list = match &r {
+            Some((g, _)) => crate::tourism::bookings(g),
+            None => vec![],
+        };
+        env.as_object_mut().unwrap().insert("bookings".into(), json!(list));
+        Ok((StatusCode::OK, env))
+    }
+    .await)
 }
 
 /// Competitor capture is not part of this build: an honest empty comparison with the envelope.

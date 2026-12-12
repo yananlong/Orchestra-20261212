@@ -96,3 +96,25 @@ blockquote { margin: 4px 0; padding: 4px 12px; border-left: 3px solid var(--bord
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 @media (forced-colors: active) { .pill, .badge { border: 1px solid CanvasText; } }
+
+/* ---- plain-language pass ---- */
+.small { font-size: 12px; }
+.status-line { margin: 0; color: var(--text-2); }
+details.tech { flex-basis: 100%; margin: 4px 0; }
+details.tech > summary { cursor: pointer; display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-text); text-decoration: underline; }
+.tech-body { display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; padding: 4px 0 8px; color: var(--text-2); }
+.howto { display: flex; gap: 8px 24px; flex-wrap: wrap; margin: 0 0 8px; padding-left: 20px; color: var(--text-2); }
+.source-problems li { margin: 4px 0; }
+.nav-group { align-self: center; margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--border-strong); }
+.nav a.nav-tool { color: var(--text-2); }
+.choices { display: grid; gap: 8px; padding: 8px 12px; }
+.choice { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.choice input { width: 20px; min-height: 20px; margin-top: 2px; }
+.confirm { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 12px; margin: 8px 0; }
+.confirm p { margin: 4px 0 8px; }
+h1, h3, .howto, .note p, .status-line { text-wrap: pretty; }
+h1 { text-wrap: balance; }
+.pill { padding-block: 3px; }
+.choice input { flex: none; }
+fieldset.choices { border: 0; padding: 0; margin: 8px 0; } fieldset.choices legend { padding: 0; margin-bottom: 4px; }

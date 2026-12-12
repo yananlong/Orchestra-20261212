@@ -2,6 +2,9 @@
 //! This is the ONLY module that reads `fixtures::portal_source`.
 
 use crate::fixtures::portal_source as src;
+use crate::fixtures::reseller_source as res;
+
+pub use pecunia_core::domain::RESELLER_PATHS;
 
 pub const PATHS: [&str; 3] = ["/merchant/orders", "/merchant/bookings", "/merchant/settlements"];
 
@@ -74,14 +77,111 @@ fn table(id: &str, caption: &str, headers: &[(&str, &str)], rows: Vec<(String, V
     s
 }
 
-/// Render a portal page. `None` for any path other than the three merchant pages.
+/// Render a portal page. `None` for any path other than the three merchant pages and the two
+/// tourism-reseller pages.
 pub fn render(path: &str) -> Option<String> {
     match path {
         "/merchant/orders" => Some(render_orders()),
         "/merchant/bookings" => Some(render_bookings()),
         "/merchant/settlements" => Some(render_settlements()),
+        "/reseller/tours" => Some(render_tours()),
+        "/reseller/bookings" => Some(render_tour_bookings()),
         _ => None,
     }
+}
+
+// ---------------------------------------------------------------------------
+// Second synthetic platform: tourism reseller ("tideline")
+// ---------------------------------------------------------------------------
+
+fn reseller_page(label: &str, title: &str, body: &str) -> String {
+    format!(
+        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<title>Tideline reseller portal - {t}</title></head><body>\n\n\
+<h1 data-page=\"{l}\">{t}</h1>\n\n\
+<p>Synthetic tourism reseller portal (fixture data). Source updated: <time id=\"source-updated\" datetime=\"{u}\">{u}</time></p>\n\n\
+<p>Platform: {p}. Amounts in EUR. Times are local to the stated timezone.</p>\n{b}</body></html>\n",
+        t = esc(title),
+        l = esc(label),
+        u = esc(res::UPDATED_AT),
+        p = esc(res::PLATFORM),
+        b = body
+    )
+}
+
+fn render_tours() -> String {
+    let headers = [
+        ("platform", "Platform"),
+        ("product_id", "Product"),
+        ("title", "Title"),
+        ("duration_hours", "Duration (hours)"),
+        ("default_pickup_point", "Default pickup point"),
+        ("price_cents", "Price (EUR)"),
+        ("price_basis", "Price basis"),
+        ("currency", "Currency"),
+        ("updated_at", "Updated"),
+    ];
+    let rows = res::TOURS
+        .iter()
+        .map(|t| {
+            (
+                format!("{}:{}", res::PLATFORM, t.product_id),
+                vec![
+                    ("platform", res::PLATFORM.to_owned()),
+                    ("product_id", t.product_id.to_owned()),
+                    ("title", t.title.to_owned()),
+                    ("duration_hours", t.duration_hours.to_string()),
+                    ("default_pickup_point", t.default_pickup_point.to_owned()),
+                    ("price_cents", money(t.price_cents)),
+                    ("price_basis", t.price_basis.to_owned()),
+                    ("currency", res::CURRENCY.to_owned()),
+                    ("updated_at", res::UPDATED_AT.to_owned()),
+                ],
+            )
+        })
+        .collect();
+    reseller_page("tours", "Tour products", &table("records", "Tours", &headers, rows))
+}
+
+fn render_tour_bookings() -> String {
+    let headers = [
+        ("platform", "Platform"),
+        ("booking_ref", "Booking"),
+        ("customer_ref", "Customer"),
+        ("booking_status", "Booking status"),
+        ("product_id", "Product"),
+        ("travellers", "Travellers"),
+        ("pickup_point", "Pickup point"),
+        ("pickup_date", "Pickup date"),
+        ("pickup_time", "Pickup time"),
+        ("pickup_timezone", "Pickup timezone"),
+        ("price_cents", "Price (EUR)"),
+        ("currency", "Currency"),
+        ("updated_at", "Updated"),
+    ];
+    let rows = res::TOUR_BOOKINGS
+        .iter()
+        .map(|b| {
+            (
+                format!("{}:{}", res::PLATFORM, b.booking_ref),
+                vec![
+                    ("platform", res::PLATFORM.to_owned()),
+                    ("booking_ref", b.booking_ref.to_owned()),
+                    ("customer_ref", b.customer_ref.to_owned()),
+                    ("booking_status", b.booking_status.to_owned()),
+                    ("product_id", b.product_id.to_owned()),
+                    ("travellers", b.travellers.to_string()),
+                    ("pickup_point", opt(b.pickup_point)),
+                    ("pickup_date", opt(b.pickup.map(|p| p.0))),
+                    ("pickup_time", opt(b.pickup.map(|p| p.1))),
+                    ("pickup_timezone", opt(b.pickup.map(|p| p.2))),
+                    ("price_cents", opt_money(b.price_cents)),
+                    ("currency", res::CURRENCY.to_owned()),
+                    ("updated_at", res::UPDATED_AT.to_owned()),
+                ],
+            )
+        })
+        .collect();
+    reseller_page("bookings", "Tour bookings", &table("records", "Bookings", &headers, rows))
 }
 
 fn render_orders() -> String {
@@ -263,6 +363,62 @@ mod tests {
         assert!(o.contains("reference-offers") && o.contains("T-Paris"));
         let b = render("/merchant/bookings").unwrap();
         assert!(b.contains("2026-12-15") && b.contains("09:00") && b.contains("Europe/Paris"));
+    }
+
+    #[test]
+    fn renders_reseller_pages() {
+        for p in RESELLER_PATHS {
+            let h = render(p).unwrap();
+            assert!(h.contains("<th ") && h.contains("source-updated") && h.contains("tideline"), "{p}");
+        }
+        assert!(render("/reseller/other").is_none() && render("/reseller/tours?x=1").is_none());
+        let t = render("/reseller/tours").unwrap();
+        assert_eq!(t.matches(r#"<tr data-ref="tideline:"#).count(), 8);
+        assert!(t.contains("Christmas Lights Evening Walking Tour") && t.contains("24.00"));
+        let b = render("/reseller/bookings").unwrap();
+        assert_eq!(b.matches(r#"<tr data-ref="tideline:"#).count(), 4);
+        assert!(b.contains("2026-12-13") && b.contains("18:30") && b.contains("Europe/London") && b.contains("96.00") && b.contains("Strand Palace Hotel reception"));
+        // The harbor pages are unchanged by the second platform.
+        assert!(!render("/merchant/orders").unwrap().contains("tideline"));
+    }
+
+    /// Reseller rows are read only here and in the fixtures module.
+    #[test]
+    fn only_portal_reads_reseller_source() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut offenders = vec![];
+        for dir in ["src", "tests"] {
+            let mut stack = vec![root.join(dir)];
+            while let Some(d) = stack.pop() {
+                let Ok(rd) = std::fs::read_dir(&d) else { continue };
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        stack.push(p);
+                    } else if p.extension().is_some_and(|x| x == "rs") {
+                        let name = p.file_name().unwrap().to_string_lossy().to_string();
+                        let allowed = name == "portal.rs" || (name == "mod.rs" && p.parent().unwrap().ends_with("fixtures"));
+                        if !allowed && std::fs::read_to_string(&p).unwrap().contains("reseller_source") {
+                            offenders.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(offenders.is_empty(), "reseller_source referenced outside portal: {offenders:?}");
+    }
+
+    /// Every pickup point shown by the reseller is a place a chat message may state.
+    #[test]
+    fn reseller_pickup_points_are_statable_places() {
+        for t in &res::TOURS {
+            assert!(crate::sources::statable_place(t.default_pickup_point), "{}", t.default_pickup_point);
+        }
+        for b in &res::TOUR_BOOKINGS {
+            if let Some(p) = b.pickup_point {
+                assert!(crate::sources::statable_place(p), "{p}");
+            }
+        }
     }
 
     #[test]

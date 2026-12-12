@@ -10,6 +10,7 @@ use crate::rules;
 pub fn front_kind(k: &str) -> &'static str {
     match k {
         "pickup_conflict" => "pickup",
+        "tour_confirmation_conflict" => "tour_confirmation",
         "unit_mismatch" => "unit_meaning",
         "invoice_mismatch" => "invoice_mismatch",
         "identity_ambiguity" => "grouped_bill",
@@ -109,6 +110,18 @@ pub fn case_summary(g: &Graph, c: &M) -> Value {
             let f = order_facts(g, &o);
             let d = f.as_ref().and_then(pecunia_core::finance::invoice_discrepancy_cents);
             (Some(o.clone()), d, format!("Invoice {} differs from its purchase order", affected.first().and_then(|k| k.rsplit(':').next()).unwrap_or("")), "Edit and approve the supplier query for manual sending", "Supplier invoice and purchase order", "EXACT_ORDER_LEVEL", d.map(|d| format!("EUR {} difference", eur(d))))
+        }
+        "tour_confirmation_conflict" => {
+            let o = affected.first().cloned().unwrap_or_default();
+            (
+                Some(o.clone()),
+                None,
+                format!("Tour confirmation conflict, booking {}", order_ref(&o)),
+                "Compare the client's WhatsApp confirmation with the reseller booking and confirm the value with the client",
+                "Reseller booking page and client WhatsApp chat",
+                "EXACT_ORDER_LEVEL",
+                Some("A client confirmation differs from the reseller booking".into()),
+            )
         }
         "unit_mismatch" => (None, None, "Unit meaning, supplier document M1".to_owned(), "Review both excerpts and record the case correction", "Supplier document", "SUPPORTED_PARTIAL", Some("Quantity 2 unit against 4 travelers".into())),
         "identity_ambiguity" => {

@@ -38,7 +38,7 @@ pub(crate) fn cap_err(code: &str, detail: impl Into<String>) -> CaptureError {
 }
 
 pub(crate) fn check_path(path: &str) -> Result<(), CaptureError> {
-    if PORTAL_PATHS.contains(&path) { Ok(()) } else { Err(cap_err("path_not_allowed", "only the fixed portal paths may be captured")) }
+    if PORTAL_PATHS.contains(&path) || pecunia_core::domain::RESELLER_PATHS.contains(&path) { Ok(()) } else { Err(cap_err("path_not_allowed", "only the fixed portal paths may be captured")) }
 }
 
 /// Replays already captured pages (used to re-run a batch deterministically, and in tests).

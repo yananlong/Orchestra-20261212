@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>London competitor tour catalogue · Rivalview</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">Rivalview <span class="muted">London tour catalogue</span></a>
+  <span id="weekend" class="muted"></span>
+  <span id="source" class="muted small"></span>
+</header>
+<main>
+  <h1>London competitor tour catalogue</h1>
+  <p class="muted">Competitor tours and activities on offer for this weekend, as listed by Klook, Trip.com and other operators. Comparison only: nothing here is repriced automatically.</p>
+  <form class="filters" id="filters" onsubmit="return false">
+    <label>Search <input id="f-q" type="search" placeholder="Title, operator, meeting point…"></label>
+    <label>Category <select id="f-category"></select></label>
+    <label>Operator <select id="f-operator"></select></label>
+    <label>Site <select id="f-site"></select></label>
+    <label>Day <select id="f-date"></select></label>
+    <label>Time of day <select id="f-time"><option value="">Any time</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="evening">Evening</option></select></label>
+    <label>Max price <output id="f-price-out">≤ €0</output><input id="f-price" type="range" min="0" max="100" step="1" value="100"></label>
+    <label>Sort <select id="f-sort"><option value="popular">Most reviewed</option><option value="price-asc">Price: low to high</option><option value="price-desc">Price: high to low</option><option value="rating">Rating</option><option value="duration">Duration</option></select></label>
+  </form>
+  <div class="meta"><span id="count"></span><span class="muted small">Prices as listed by each operator, in their own currency.</span></div>
+  <section id="cards" class="cards"></section>
+  <nav id="pager" class="pager"></nav>
+</main>
+<footer class="muted small">Standalone competitor catalogue. Offers are compared, never repriced.</footer>
+<script src="assets/app.js"></script>
+</body>
+</html>

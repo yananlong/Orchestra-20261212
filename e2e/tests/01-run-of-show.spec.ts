@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Page, type BrowserContext } from '@playwright/test';
-import { BASE, check, pressButton, shot, signIn, tabTo, typeInto, typeSegments, voice } from './helpers';
+import { BASE, check, pressButton, shot, signIn, tabTo, voice } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -111,15 +111,14 @@ test('pickup decision 09:30 with the keyboard only', async () => {
   await expect(page.getByRole('heading', { name: /Pickup conflict/ })).toBeVisible();
   await expect(page.getByText('Merchant portal').first()).toBeVisible();
   await expect(page.getByText('Supplier message (S1)').first()).toBeVisible();
-  const submit = page.getByRole('button', { name: 'Approve pickup value' });
-  await expect(submit).toBeDisabled();
-  await typeSegments(page, page.getByLabel('Time', { exact: true }), '0930A');
-  const boxes = page.getByRole('group', { name: /Evidence citations/ }).getByRole('checkbox');
-  await expect(boxes).toHaveCount(2);
-  await check(page, boxes.nth(0));
-  await check(page, boxes.nth(1));
-  await typeInto(page, page.getByLabel('Rationale'), 'Reviewed both claims and accepted the supplier time for this booking.');
-  await pressButton(page, submit, 'Enter');
+  const review = page.getByRole('button', { name: 'Review your choice' });
+  await expect(review).toBeDisabled();
+  const radios = page.getByRole('group', { name: 'Choose one' }).getByRole('radio');
+  await expect(radios).toHaveCount(3); // portal claim, supplier claim, a different time
+  await check(page, page.getByRole('radio', { name: /09:30/ }));
+  await pressButton(page, review, 'Enter');
+  await expect(page.getByText(/Confirm the pickup as 09:30/)).toBeVisible();
+  await pressButton(page, page.getByRole('button', { name: 'Confirm pickup time' }), 'Enter');
   await expect(page.getByText(/Decision recorded: Pickup resolution/)).toBeVisible();
   await page.goto('/orders/harbor-4471');
   await expect(page.getByText('Pickup verified')).toBeVisible();
@@ -263,7 +262,7 @@ test('historical snapshot mode disables actions', async () => {
   await page.goto(`/reviews/pickup-4471?snapshot=${snap.A}`);
   await expect(page.getByText(/Historical view of/)).toBeVisible();
   await expect(page.getByText(/Read-only: this is a historical view/).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Approve pickup value' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Review your choice|Confirm pickup time/ })).toHaveCount(0);
   await page.goto(`/reviews/invoice-I1?snapshot=${snap.B}`);
   await expect(page.getByText(/Historical view of/)).toBeVisible();
   await expect(page.getByRole('button', { name: /Approve draft|Save draft/ })).toHaveCount(0);

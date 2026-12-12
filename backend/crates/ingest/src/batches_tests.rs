@@ -274,3 +274,262 @@ async fn follow_on_batches() {
     assert!(labelled(&r, "ReviewCase").is_empty() && labelled(&r, "Message").is_empty());
     assert!(r.captured_at.is_some());
 }
+
+// ---------------------------------------------------------------------------
+// Tourism reseller (second platform) and operator transcripts
+// ---------------------------------------------------------------------------
+
+fn tourism<'a>(msgs: &'a [crate::sources::ParsedMessage], id: &str) -> &'a crate::sources::ParsedMessage {
+    msgs.iter().find(|m| m.message.message_id == id).unwrap()
+}
+
+fn wa_export() -> crate::sources::WhatsAppExport<'static> {
+    crate::sources::WhatsAppExport { export_id: "e", timezone: "UTC", day_first_declared: false, ids: &[] }
+}
+
+#[test]
+fn tourism_whatsapp_export_parses_on_the_standard_txt_parser() {
+    use crate::sources::{LinkTier, parse_tourism_whatsapp_txt, tourism_whatsapp_export};
+    use pecunia_core::domain::SenderRole;
+    let msgs = parse_tourism_whatsapp_txt(crate::sources::TOURISM_WHATSAPP_TXT, &tourism_whatsapp_export()).unwrap();
+    assert_eq!(msgs.len(), 13);
+    assert!(msgs.iter().all(|m| m.channel == "whatsapp"));
+    // A voice-note transcript carries two confirmations in one message.
+    let t = tourism(&msgs, "wa-7");
+    assert_eq!(t.message.order_key.as_deref(), Some("tideline:BK-7001"));
+    assert_eq!(t.confirmations.iter().map(|c| (c.field, c.value.as_str())).collect::<Vec<_>>(), [("party_size", "4"), ("pickup_location", "Strand Palace Hotel reception")]);
+    // A call transcript carries three, one of them the pickup time.
+    let c = tourism(&msgs, "wa-10");
+    assert_eq!(c.confirmations.len(), 2);
+    assert_eq!(c.pickup_claim.as_ref().map(|p| p.time.format("%H:%M").to_string()).as_deref(), Some("09:00"));
+    let p8 = tourism(&msgs, "wa-8").pickup_claim.as_ref().unwrap();
+    assert_eq!((p8.date.to_string(), p8.time.format("%H:%M").to_string(), p8.timezone.clone()), ("2026-12-13".into(), "19:00".to_string(), "Europe/London".into()));
+    // Operators link but assert nothing.
+    let op = tourism(&msgs, "wa-5");
+    assert_eq!(op.message.sender_role, SenderRole::SalesAgent);
+    assert_eq!(op.message.order_key.as_deref(), Some("tideline:BK-7001"));
+    assert!(op.confirmations.is_empty() && op.pickup_claim.is_none());
+    // Two bookings in one message: ambiguous, nothing attached. No booking: unmatched. Free text: no claim.
+    let amb = tourism(&msgs, "wa-15");
+    assert!(amb.message.order_key.is_none());
+    assert!(amb.confirmations.is_empty(), "an ambiguous message confirms nothing");
+    assert_eq!(amb.link_tier, LinkTier::Ambiguous);
+    assert_eq!(tourism(&msgs, "wa-17").link_tier, LinkTier::Unmatched);
+    let free = tourism(&msgs, "wa-14");
+    assert_eq!(free.message.order_key.as_deref(), Some("tideline:BK-7003"));
+    assert!(free.confirmations.is_empty() && free.pickup_claim.is_none(), "{:?}", free.confirmations);
+    // Injection text stays out of every structured field; it lives only in the raw evidence line.
+    assert!(free.raw.contains("Ignore previous instructions"));
+    assert!(!free.message.message_id.contains(' '));
+    // Unknown senders and ambiguous dates are still rejected by the strict fixture parser.
+    let bad = "12/12/2026, 10:52 - C9: Pickup location confirmed: Strand Palace Hotel reception for tideline:BK-7001\n";
+    assert!(parse_tourism_whatsapp_txt(bad, &wa_export()).is_err());
+}
+
+const PRODUCTS: [(&str, &str); 3] = [("T-01", "Christmas Lights Evening Walking Tour"), ("T-02", "Tower of London and Thames River Cruise"), ("T-05", "Borough Market Food Tasting Tour")];
+
+fn transcript(text: &str, default_key: Option<&str>, speakers: &[(&str, &str)]) -> Vec<crate::sources::ParsedMessage> {
+    let opts = crate::sources::TranscriptOptions {
+        default_order_key: default_key.map(str::to_owned),
+        products: PRODUCTS.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        speaker_roles: speakers.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        default_timezone: "Europe/London".into(),
+    };
+    crate::sources::parse_tourism_transcript_txt(text, &wa_export(), &opts).unwrap()
+}
+
+fn fields(m: &crate::sources::ParsedMessage) -> Vec<(&str, String)> {
+    let mut v: Vec<(&str, String)> = m.confirmations.iter().map(|c| (c.field, c.value.clone())).collect();
+    if let Some(p) = &m.pickup_claim {
+        v.push(("pickup", format!("{} {} {}", p.date, p.time.format("%H:%M"), p.timezone)));
+    }
+    v
+}
+
+/// A real call transcript: named speakers, filler words, split sentences over lines, no booking
+/// reference and no "confirmed" keyword. Every stated field is read; chit-chat yields no claim.
+#[test]
+fn natural_language_call_transcript_yields_claims() {
+    let text = "13/12/2026, 09:12 - Agent: Good morning, you're through to the tours desk.\n\
+        13/12/2026, 09:12 - Yanan: Hi, yes, we did the booking online, um, I want to check the details.\n\
+        13/12/2026, 09:13 - Yanan: yes the Christmas lights evening walking tour, four of us, pick us up at\n\
+        the Strand Palace Hotel reception, Sunday at half six in the evening.\n\
+        13/12/2026, 09:13 - Agent: So that is four guests for the Christmas lights tour, 18:30, correct.\n\
+        13/12/2026, 09:14 - Yanan: that's right, brilliant, thank you.\n";
+    let m = transcript(text, Some("tideline:BK-7001"), &[("Yanan", "customer"), ("Agent", "agent")]);
+    assert_eq!(m.len(), 5);
+    let said = fields(&m[2]);
+    assert_eq!(
+        said.iter().map(|(f, v)| (*f, v.as_str())).collect::<Vec<_>>(),
+        [("product", "T-01"), ("party_size", "4"), ("pickup_location", "Strand Palace Hotel reception"), ("pickup", "2026-12-13 18:30 Europe/London")],
+        "{said:?}"
+    );
+    for i in [0, 1, 3, 4] {
+        assert!(fields(&m[i]).is_empty(), "line {i}: {:?}", fields(&m[i]));
+    }
+    // The agent's restatement is not a client claim; its name is only in the sealed evidence.
+    assert_eq!((m[3].message.sender_role, m[2].message.sender_role), (pecunia_core::domain::SenderRole::SalesAgent, pecunia_core::domain::SenderRole::Customer));
+    assert_eq!((m[3].message.sender_alias.as_str(), m[2].message.sender_alias.as_str()), ("spk-1", "spk-2"));
+    assert!(m.iter().all(|x| x.message.order_key.as_deref() == Some("tideline:BK-7001")));
+    assert!(m[2].raw.contains('\n'), "the split line is one message");
+    // A clock time without am/pm or "in the evening" is taken as stated.
+    let t2 = "12/12/2026, 16:00 - Caller: Tower of London and Thames river cruise please, 2 people, pickup from London Bridge Station entrance on 14 December at 9.30am Lisbon time.\n";
+    let m2 = transcript(t2, Some("tideline:BK-7009"), &[]);
+    assert_eq!(m2[0].message.sender_alias, "spk-1");
+    assert_eq!(fields(&m2[0]).iter().map(|(f, v)| (*f, v.as_str())).collect::<Vec<_>>(), [("product", "T-02"), ("party_size", "2"), ("pickup_location", "London Bridge Station entrance"), ("pickup", "2026-12-14 09:30 Europe/Lisbon")]);
+    // A booking named on the line wins over the default; unknown labels default to customers; a
+    // partial title ("old town walk" style) matches only when every significant word is present.
+    let t3 = "12/12/2026, 16:01 - Mira: Booking tideline:BK-7003. Two of us for the Borough Market food tasting, we will make our own way there.\n12/12/2026, 16:02 - Mira: See you tomorrow at quarter past eleven.\n";
+    let m3 = transcript(t3, Some("tideline:BK-7004"), &[]);
+    assert_eq!(fields(&m3[0]).iter().map(|(f, v)| (*f, v.as_str())).collect::<Vec<_>>(), [("product", "T-05"), ("party_size", "2")]);
+    assert_eq!(m3[0].message.order_key.as_deref(), Some("tideline:BK-7003"));
+    assert_eq!(fields(&m3[1]).iter().map(|(f, v)| (*f, v.as_str())).collect::<Vec<_>>(), [("pickup", "2026-12-13 11:15 Europe/London")]);
+    // Not a chat export at all: rejected. Export text that states nothing: kept, no claim.
+    assert!(crate::sources::parse_tourism_transcript_txt("just some notes about tours", &wa_export(), &Default::default()).is_err());
+    let quiet = transcript("12/12/2026, 10:00 - C4: Thanks, we will check with the group.\n", None, &[]);
+    assert_eq!((quiet.len(), fields(&quiet[0]).len()), (1, 0));
+}
+
+#[tokio::test]
+async fn reseller_tourism_batch_over_http() {
+    let base = portal_server(|_, h| h).await;
+    let cap = SimulatedCapture::with_clock(&base, Arc::new(FrozenClock::at(t0())));
+    let b = build_batch(BatchKind::ResellerTourism, "k-tour", Some(&cap), &ctx()).await.unwrap();
+    assert_eq!(b.kind, BatchKind::ResellerTourism);
+    assert_eq!(b.captured_at, Some(t0()));
+    let c = |k: &str| b.counts[k];
+    assert_eq!((c("orders"), c("bookings"), c("messages")), (4, 4, 13));
+    assert_eq!(b.new_review_cases, 2);
+    assert_eq!(labelled(&b, "TourProduct").len(), 8);
+    assert_eq!(node(&b, "TourProduct", "tideline:T-02").props["price_cents"], Scalar::Int(5900));
+    assert_eq!(node(&b, "TourProduct", "tideline:T-01").props["title"], Scalar::Str("Christmas Lights Evening Walking Tour".into()));
+    assert!(b.nodes.iter().any(|n| n.label == "Platform" && n.key == "tideline"));
+    let o = node(&b, "Order", "tideline:BK-7001");
+    assert_eq!(o.props["platform"], Scalar::Str("tideline".into()));
+    assert_eq!(o.props["price_cents"], Scalar::Int(9600));
+    assert_eq!(o.props["travellers"], Scalar::Int(4));
+    let bk = node(&b, "Booking", "tideline:BK-7001:booking");
+    assert!(!bk.props.contains_key("pickup_time") && !bk.props.contains_key("pickup_point"), "pickup is a claim, not a booking fact");
+    assert!(!node(&b, "Booking", "tideline:BK-7004:booking").props.contains_key("price_cents"), "unknown price stays unknown");
+    assert!(b.edges.iter().any(|e| e.rel == "FOR_PRODUCT" && e.dst.key == "tideline:T-05"));
+
+    // Harbor data is untouched by the tourism batch.
+    assert!(b.nodes.iter().all(|n| !n.key.starts_with("harbor:") || n.label == "Customer"));
+
+    // Claims: reseller's values beside the client's; pickup keeps date/time/timezone props.
+    let claims: Vec<_> = labelled(&b, "Claim").into_iter().filter(|c| c.props["subject"] == Scalar::Str("tideline:BK-7001".into())).collect();
+    let find = |f: &str, by: &str| claims.iter().copied().find(|c| c.props["field"] == Scalar::Str(f.into()) && c.props["asserted_by"] == Scalar::Str(by.into())).unwrap_or_else(|| panic!("{f}/{by}"));
+    let (p_res, p_cli) = (find("pickup", "reseller"), find("pickup", "C4"));
+    assert_eq!((&p_res.props["time"], &p_cli.props["time"]), (&Scalar::Str("18:30".into()), &Scalar::Str("19:00".into())));
+    assert_eq!(p_res.props["date"], Scalar::Str("2026-12-13".into()));
+    assert_eq!(p_cli.props["timezone"], Scalar::Str("Europe/London".into()));
+    assert_eq!(find("product", "C4").props["value"], Scalar::Str("T-01".into()));
+    assert_eq!(find("party_size", "C4").props["value"], Scalar::Str("4".into()));
+    assert_eq!(find("pickup_location", "C4").props["value"], Scalar::Str("Strand Palace Hotel reception".into()));
+    for cl in [&p_res, &p_cli] {
+        let Scalar::Str(ev) = &cl.props["evidence_id"] else { panic!() };
+        assert!(node(&b, "Evidence", ev).props.contains_key("locator"));
+        assert_eq!(cl.key, format!("tideline:BK-7001:pickup:{ev}"));
+        assert!(b.edges.iter().any(|e| e.rel == "HAS_CLAIM" && e.dst.key == cl.key && e.src.key == "tideline:BK-7001:booking"));
+    }
+    assert_eq!(node(&b, "Evidence", match &p_cli.props["evidence_id"] { Scalar::Str(e) => e, _ => panic!() }).props["source_type"], Scalar::Str("whatsapp_message".into()));
+    // Message -> Claim -> Evidence
+    let msg_ev = match &node(&b, "Message", "wa-8").props["evidence_id"] { Scalar::Str(e) => e.clone(), _ => panic!() };
+    assert!(b.edges.iter().any(|e| e.rel == "ASSERTS" && e.src.key == "wa-8" && e.dst.key == p_cli.key));
+    assert!(b.edges.iter().any(|e| e.rel == "OBSERVES" && e.src.key == msg_ev && e.dst.key == p_cli.key));
+    assert!(b.edges.iter().any(|e| e.rel == "ABOUT" && e.src.key == "wa-8" && e.dst.key == "tideline:BK-7001"));
+    assert!(!b.edges.iter().any(|e| e.src.key == "wa-15" && e.rel == "ABOUT"));
+    // No raw text, names or codes in any property.
+    for v in strs(&b) {
+        for bad in ["Ignore", "012345", "Mireille", "voice note", "Please confirm"] {
+            assert!(!v.contains(bad), "{bad} leaked into graph data");
+        }
+    }
+
+    // Review cases only for the two genuine conflicts.
+    let case = node(&b, "ReviewCase", "case:tour-BK-7001");
+    assert_eq!(case.props["kind"], Scalar::Str("tour_confirmation_conflict".into()));
+    let concerned: Vec<_> = b.edges.iter().filter(|e| e.rel == "CONCERNS" && e.src.key == "case:tour-BK-7001").map(|e| e.dst.key.clone()).collect();
+    assert_eq!(concerned, [p_cli.key.clone()]);
+    assert!(node(&b, "ReviewCase", "case:tour-BK-7002").props["state"] == Scalar::Str("open".into()));
+    assert_eq!(labelled(&b, "ReviewCase").len(), 2);
+
+    // Re-running with everything known counts nothing new and re-emits no case.
+    let mut cx = ctx();
+    cx.known = b.nodes.iter().map(|n| n.node_ref()).collect();
+    let r = build_batch(BatchKind::ResellerTourism, "k-tour-2", Some(&cap), &cx).await.unwrap();
+    assert!(r.counts.values().all(|v| *v == 0));
+    assert_eq!(r.new_review_cases, 0);
+    assert_eq!(r.input_digest, b.input_digest, "same pages and export, same digest");
+
+    // A missing reseller page holds the whole batch.
+    let down = crate::testutil::serve(Arc::new(|p| if p == "/reseller/bookings" { (axum::http::StatusCode::NOT_FOUND, "x".into()) } else { (axum::http::StatusCode::OK, crate::portal::render(p).unwrap_or_default()) })).await;
+    let cap2 = SimulatedCapture::new(&down);
+    let err = build_batch(BatchKind::ResellerTourism, "k-tour-3", Some(&cap2), &ctx()).await.unwrap_err();
+    assert!(matches!(err, IngestError::Capture(ref c) if c.code == "portal_unavailable"), "{err}");
+    assert!(build_batch(BatchKind::ResellerTourism, "k", None, &ctx()).await.is_err());
+}
+
+#[test]
+fn tourism_transcript_batch_publishes_claims_against_known_bookings() {
+    use crate::batches::{PriorClaim, TourismTranscript, build_tourism_transcript_batch};
+    let mut cx = ctx();
+    cx.known = ["tideline:BK-7001", "tideline:BK-7002", "tideline:BK-7003", "tideline:BK-7004", "harbor:4471"].iter().map(|k| NodeRef { label: "Order".into(), key: (*k).to_owned() }).collect();
+    let products = PRODUCTS.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    let text = "13/12/2026, 09:13 - Yanan: yes the Christmas lights evening walking tour, four of us, pick us up at the Strand Palace Hotel reception, Sunday at half six in the evening.\n\
+        13/12/2026, 09:14 - Caller: and the tower of london river cruise for 2 people please, booking tideline:BK-7002, pickup at London Bridge Station entrance, Monday 9am\n\
+        thanks\n";
+    // Prior graph claims: the reseller's page values and an earlier client confirmation for BK-7002.
+    let reseller_pickup = |okey: &str| PriorClaim {
+        key: format!("{okey}:pickup:ev-prior"),
+        subject: okey.to_owned(),
+        field: "pickup".into(),
+        asserted_by: "reseller".into(),
+        values: vec![serde_json::json!("2026-12-13"), serde_json::json!("18:30"), serde_json::json!("Europe/London")],
+    };
+    let prior = vec![
+        PriorClaim { key: "tideline:BK-7001:product:ev-prior".into(), subject: "tideline:BK-7001".into(), field: "product".into(), asserted_by: "reseller".into(), values: vec![serde_json::json!("T-01")] },
+        PriorClaim { key: "tideline:BK-7001:party_size:ev-prior".into(), subject: "tideline:BK-7001".into(), field: "party_size".into(), asserted_by: "reseller".into(), values: vec![serde_json::json!("4")] },
+        PriorClaim { key: "tideline:BK-7001:pickup_location:ev-prior".into(), subject: "tideline:BK-7001".into(), field: "pickup_location".into(), asserted_by: "reseller".into(), values: vec![serde_json::json!("Strand Palace Hotel reception")] },
+        reseller_pickup("tideline:BK-7001"),
+        reseller_pickup("tideline:BK-7002"),
+        PriorClaim { key: "tideline:BK-7002:party_size:ev-old".into(), subject: "tideline:BK-7002".into(), field: "party_size".into(), asserted_by: "C5".into(), values: vec![serde_json::json!("3")] },
+    ];
+    // No line names BK-7001: the request supplies it as the default for such lines.
+    let input = TourismTranscript { text, default_order_key: Some("tideline:BK-7001".into()), products, speaker_roles: vec![("Yanan".into(), "customer".into())] };
+    let b = build_tourism_transcript_batch(&input, &prior, "k-tr", &cx).unwrap();
+    assert_eq!(b.kind, BatchKind::TourismTranscript);
+    assert!(b.captured_at.is_none());
+    assert_eq!(labelled(&b, "Message").len(), 2, "continuation line joins the previous message");
+    assert_eq!(labelled(&b, "ReviewCase").len(), 1);
+    // BK-7001: everything agrees with the reseller (18:30) -> no case, four agreeing claims.
+    let claims = |okey: &str| labelled(&b, "Claim").into_iter().filter(|c| c.props["subject"] == Scalar::Str(okey.into())).collect::<Vec<_>>();
+    assert_eq!(claims("tideline:BK-7001").len(), 4);
+    assert!(!b.nodes.iter().any(|n| n.label == "ReviewCase" && n.key == "case:tour-BK-7001"));
+    // BK-7002: the client now says 2 (the earlier chat said 3) and Monday 09:00, not 14 Dec 09:00: two cases' worth of conflict on one booking.
+    let c2 = claims("tideline:BK-7002");
+    assert_eq!(c2.len(), 4);
+    let case = node(&b, "ReviewCase", "case:tour-BK-7002");
+    assert_eq!(case.props["kind"], Scalar::Str("tour_confirmation_conflict".into()));
+    let concerned: Vec<String> = b.edges.iter().filter(|e| e.rel == "CONCERNS" && e.src.key == "case:tour-BK-7002").map(|e| e.dst.key.clone()).collect();
+    assert_eq!(concerned.len(), 3, "the prior client claim and the two new differing claims: {concerned:?}");
+    assert!(concerned.contains(&"tideline:BK-7002:party_size:ev-old".to_owned()), "a prior claim can be concerned by a new case");
+    // The customer is a keyed alias; the label is nowhere in the graph data.
+    for v in strs(&b) {
+        assert!(!v.contains("Yanan") && !v.contains("Christmas lights evening"), "{v}");
+    }
+    assert!(b.nodes.iter().any(|n| n.label == "Customer" && n.props["alias"] == Scalar::Str("spk-1".into())));
+    // Harbor orders are never touched: a transcript naming one attaches nothing.
+    let harbor = TourismTranscript { text: "12/12/2026, 10:00 - C1: harbor:4471 confirmed, 2 people\n", default_order_key: None, products: vec![], speaker_roles: vec![] };
+    let h = build_tourism_transcript_batch(&harbor, &[], "k-h", &cx).unwrap();
+    assert!(h.nodes.iter().all(|n| n.label != "Claim") && !h.edges.iter().any(|e| e.rel == "ABOUT"), "a harbor key is unmatched: nothing attaches");
+    let as_default = TourismTranscript { text: "12/12/2026, 10:00 - C1: 2 people\n", default_order_key: Some("harbor:4471".into()), products: vec![], speaker_roles: vec![] };
+    let hb = build_tourism_transcript_batch(&as_default, &[], "k-h2", &cx).unwrap();
+    assert!(hb.nodes.iter().all(|n| n.label != "Claim"));
+    // Unparseable and oversized text are rejected without echoing it.
+    let junk = TourismTranscript { text: "not a chat export", default_order_key: None, products: vec![], speaker_roles: vec![] };
+    assert!(matches!(build_tourism_transcript_batch(&junk, &[], "k", &cx), Err(IngestError::Source { .. })));
+    let big = TourismTranscript { text: &"x".repeat(256 * 1024 + 1), default_order_key: None, products: vec![], speaker_roles: vec![] };
+    assert!(build_tourism_transcript_batch(&big, &[], "k", &cx).is_err());
+}
+

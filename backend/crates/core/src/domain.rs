@@ -95,6 +95,11 @@ pub enum BatchKind {
     Refresh,
     /// Workflow writes: case decisions, draft approvals, rule proposals/approvals.
     Decision,
+    /// Second synthetic platform (tourism reseller): reseller pages plus its client chat export.
+    ResellerTourism,
+    /// Operator-supplied tourism client chat transcript (WhatsApp-export text), parsed like the
+    /// bundled export and published beside the reseller bookings already in the graph.
+    TourismTranscript,
 }
 
 /// A validated set of sanitized mutations ready for one TuringDB Change.
@@ -171,6 +176,8 @@ pub struct HealthRevision {
 // ---------------------------------------------------------------------------
 
 pub const PORTAL_PATHS: [&str; 3] = ["/merchant/orders", "/merchant/bookings", "/merchant/settlements"];
+/// Fixed pages of the second synthetic platform (tourism reseller), served by the same renderer.
+pub const RESELLER_PATHS: [&str; 2] = ["/reseller/tours", "/reseller/bookings"];
 
 /// Conservative acquisition bounds. Exact time => lower == upper and exact = true.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

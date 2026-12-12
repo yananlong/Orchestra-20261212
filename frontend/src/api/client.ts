@@ -152,14 +152,14 @@ export function describeError(e: unknown): string {
     return 'The evidence changed or the request conflicts with current state. Reopen the current evidence and review it again. The action was not recorded.';
   }
   switch (e.status) {
-    case 0: return 'The server could not be reached. The action was not confirmed; retrying reuses the same request key.';
-    case 400: return 'The request was not accepted. Check the fields. The action was not recorded.';
+    case 0: return 'We could not reach the server, so we cannot confirm the action. Trying again is safe: it will not be recorded twice.';
+    case 400: return 'The details entered were not accepted. Check each field and try again. The action was not recorded.';
     case 401: case 403: return 'The operator key was not accepted. Sign in again.';
     case 404: return 'Not found. The selection was kept.';
     case 422:
       return e.code === 'invalid_allocation'
         ? 'The allocation was rejected. Amounts must conserve exactly. No invoice cost was recognised.'
-        : 'The staged evidence was rejected. The prior snapshot is unchanged.';
+        : 'The new information was rejected, so nothing changed. The previous version is still in place.';
     case 429: return 'Too many requests. Try again later.';
     case 502: case 503: return 'The source or service is unavailable. Try again later.';
     default: return 'The action was not recorded.';

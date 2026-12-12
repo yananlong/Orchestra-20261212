@@ -78,3 +78,18 @@ The bundled customer message m21 now carries a synthetic name, email, phone, a v
 | debug | concurrent writer (26 publishes) | 78503 | 0.118 | 0.155 | 0.243 | 353.2 |
 | release | no writer | 1000 | 0.017 | 0.031 | 0.040 | 0.103 |
 | release | concurrent writer (21 publishes) | 400000 | 0.018 | 0.030 | 0.038 | 117.4 |
+
+## Tourism reseller (second synthetic platform `tideline`)
+
+- `GET /reseller/{page}` serves `pecunia_ingest::portal::render("/reseller/{page}")` (`tours`, `bookings`).
+- `POST /api/admin/ingest {"batch":"reseller_tourism"}`: `BatchKind::ResellerTourism`; 409 until the
+  baseline is published; captures through the same adapter seam as the portal; health journal source id
+  `reseller` (begin/fail/succeed; failures never invalidate payment links); chat health recorded under
+  `chat:whatsapp`.
+- `GET /api/tourism/bookings[?snapshot=]` (`src/tourism.rs`): operator X-API-Key, envelope + `bookings[]`
+  with per-field `confirmed|unconfirmed|conflicted` and evidence ids. See ingest `NOTES.md` for the shape.
+- `ReviewCase` kind `tour_confirmation_conflict` (front kind `tour_confirmation`) gets a summary title in
+  `cases::case_summary`; its detail uses the generic affected-claims path.
+- `/api/orders` now skips orders whose `platform` prop is not `harbor` (tourism bookings use `Order`/
+  `Booking` labels with `tideline:` keys). `Graph` loads the `TourProduct` label.
+- Test: `tests/tourism.rs`.

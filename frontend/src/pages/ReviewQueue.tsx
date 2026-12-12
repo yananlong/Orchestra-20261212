@@ -4,7 +4,7 @@ import { VoiceEvents } from '../components/Events';
 import { SourceHealthPanel } from '../components/SourceHealth';
 import { ContextBar, ErrorNote, Loading, Money, Section, StatusPill } from '../components/ui';
 import { useLoad, useSnapshotParam } from '../lib/hooks';
-import { humanize } from '../lib/format';
+import { casePlain, humanize, tierText } from '../lib/format';
 
 export function ReviewQueue() {
   const { snapshot, withSnapshot } = useSnapshotParam();
@@ -12,6 +12,11 @@ export function ReviewQueue() {
   return (
     <>
       <h1>Review queue</h1>
+      <ol className="howto" aria-label="How this works">
+        <li>Open a case.</li>
+        <li>Read what each source says.</li>
+        <li>Choose what is right and confirm it.</li>
+      </ol>
       <ContextBar env={data} />
       <ErrorNote error={error} onRetry={reload} />
       {loading && !data ? <Loading what="review queue" /> : null}
@@ -27,8 +32,9 @@ export function ReviewQueue() {
                     <div>
                       <strong>{c.title}</strong>
                       {c.amount_cents !== undefined && c.amount_cents !== null ? <> · <Money cents={c.amount_cents} label="Amount" /></> : null}
-                      {c.detail ? <> · {c.detail}</> : null}
-                      <div className="muted">{humanize(c.kind)} · {c.source ?? 'source unknown'} · evidence tier {c.evidence_tier ?? 'unknown'}</div>
+                      {casePlain(c.kind) ? <div>{casePlain(c.kind)}</div> : null}
+                      {c.detail ? <div className="muted">{c.detail}</div> : null}
+                      <div className="muted small">From {c.source ?? 'an unknown source'} · {tierText(c.evidence_tier)}</div>
                     </div>
                     <div>
                       <StatusPill text={humanize(c.state)} tone={c.state === 'resolved' ? 'ok' : 'pending'} />

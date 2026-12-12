@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 //! Test harness: a real graph gateway, a real server on a local port and a controllable portal.
 
+use std::path::PathBuf;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -82,6 +83,7 @@ pub async fn start(gw: GatewayClient, data_dir: &Path, clock: Arc<FrozenClock>) 
         firecrawl_key: None,
         demo_codes: BTreeMap::from([("4471".to_owned(), CODE.to_owned()), ("4472".to_owned(), "654321".to_owned())]),
         frontend_dist: None,
+        tourism_site: Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalogue-site")),
         gateway_url: None,
         gateway_token: None,
         eval_date: "2026-12-12".parse().unwrap(),
