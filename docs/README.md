@@ -13,6 +13,7 @@ A merchant can see a booking on a web page, discuss it in chat and receive a sup
 | [Architecture](architecture.md) | Source formats, evidence, graph, versioning and hosting |
 | [API contract](api-contract.md) | Authentication, requests, response fields and errors |
 | [Demo and delivery](demo-and-delivery.md) | Fixture arithmetic, attribution policy, run of show, schedule and acceptance checks |
+| [Infrastructure](INFRASTRUCTURE.md) | Stack, partner products, local `npm run dev` setup |
 | [Voice and transcription](VOICE-AND-TRANSCRIPTION.md) | WhatsApp access limits, local Mac transcription, PolyAI ideas |
 | [Supplier memory](SUPPLIER-MEMORY.md) | Proposal: supplier knowledge graph, commitments, time-travel queries and extra inputs (Office files, Google Workspace, BI) on TuringDB |
 
