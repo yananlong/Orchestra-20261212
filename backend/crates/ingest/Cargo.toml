@@ -1,0 +1,27 @@
+[package]
+name = "pecunia-ingest"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+pecunia-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+hex.workspace = true
+aes-gcm.workspace = true
+base64.workspace = true
+rand.workspace = true
+scraper.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+axum.workspace = true

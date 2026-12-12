@@ -1,0 +1,18 @@
+[package]
+name = "pecunia-ledger"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+pecunia-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
