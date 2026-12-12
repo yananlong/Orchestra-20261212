@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/ledger", "crates/ingest", "crates/server"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+
+[workspace.dependencies]
+pecunia-core = { path = "crates/core" }
+pecunia-ledger = { path = "crates/ledger" }
+pecunia-ingest = { path = "crates/ingest" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+axum = "0.8"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+aes-gcm = "0.10"
+base64 = "0.22"
+rand = "0.8"
+scraper = "0.20"
+uuid = { version = "1", features = ["v4", "serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tempfile = "3"

@@ -1,0 +1,12 @@
+{
+  "invoices": [
+    {
+      "invoice_ref": "G1", "supplier": "S1", "po_ref": null, "order_key": null, "currency": "EUR", "total_cents": 85000,
+      "issued_on": "2026-12-12", "observed_at": "2026-12-12T11:30:00Z",
+      "lines": [
+        {"line_ref": "L1", "source_ref": "S-73", "po_ref": null, "order_key": null, "quantity": 2, "unit": "unit", "unit_price_cents": 17500, "line_total_cents": 35000, "travelers": 4, "booking_created_on": "2026-12-05", "booking_created_locator": "G1:L1:booking_created_on"},
+        {"line_ref": "L2", "source_ref": "PO5 / 4475", "po_ref": "PO5", "order_key": "harbor:4475", "quantity": 1, "unit": "unit", "unit_price_cents": 50000, "line_total_cents": 50000, "travelers": 2, "booking_created_on": "2026-12-06", "booking_created_locator": "G1:L2:booking_created_on"}
+      ]
+    }
+  ]
+}

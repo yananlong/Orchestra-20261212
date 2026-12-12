@@ -1,0 +1,12 @@
+[project]
+name = "pecunia-graph-gateway"
+version = "0.1.0"
+description = "Localhost-only JSON gateway to embedded TuringDB for the Rust backend. No business logic."
+requires-python = ">=3.12,<3.14"
+dependencies = ["turingdb>=1.0", "fastapi>=0.115", "uvicorn>=0.30"]
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[tool.uv]
+package = false
