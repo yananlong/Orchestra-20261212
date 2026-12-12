@@ -1,0 +1,21 @@
+{
+  "purchase_orders": [
+    {"po_ref": "PO1", "supplier": "S1", "order_key": "harbor:4471", "product": "airport-transfer", "agreed_cents": 80000, "currency": "EUR", "issued_on": "2026-12-08"},
+    {"po_ref": "PO2", "supplier": "S2", "order_key": "harbor:4472", "product": "guided-walk", "agreed_cents": 32000, "currency": "EUR", "issued_on": "2026-12-08"},
+    {"po_ref": "PO3", "supplier": "S1", "order_key": "harbor:4473", "product": "shuttle", "agreed_cents": 35000, "currency": "EUR", "issued_on": "2026-12-09"},
+    {"po_ref": "PO4", "supplier": "S2", "order_key": "harbor:4474", "product": "guided-walk", "agreed_cents": 25000, "currency": "EUR", "issued_on": "2026-12-09"},
+    {"po_ref": "PO5", "supplier": "S1", "order_key": "harbor:4475", "product": "shuttle", "agreed_cents": 50000, "currency": "EUR", "issued_on": "2026-12-09"}
+  ],
+  "invoices": [
+    {"invoice_ref": "I2", "supplier": "S2", "po_ref": "PO2", "order_key": "harbor:4472", "currency": "EUR", "total_cents": 32000, "issued_on": "2026-12-11", "observed_at": null, "lines": []}
+  ],
+  "unit_case": {
+    "document_id": "M1",
+    "supplier": "S1",
+    "lineage": "M1",
+    "excerpts": [
+      {"id": "M1-L", "text": "S1 shuttle; booking created 2026-12-02; quantity 2 unit; travelers 4.", "locator": "M1-L:booking_created_on", "product": "shuttle", "booking_created_on": "2026-12-02", "quantity": 2, "unit": "unit", "travelers": 4},
+      {"id": "M1-N", "text": "For S1 shuttle bookings from 2026-12-01, one unit means one vehicle, not one traveler; this booking uses two vehicles for four travelers.", "locator": "M1-N:effective_from", "product": "shuttle", "effective_from": "2026-12-01", "unit": "unit", "meaning": "vehicle", "vehicles": 2, "travelers": 4}
+    ]
+  }
+}

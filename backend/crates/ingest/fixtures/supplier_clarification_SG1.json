@@ -1,0 +1,10 @@
+{
+  "response_id": "S-G1",
+  "supplier": "S1",
+  "invoice_ref": "G1",
+  "refers_source_ref": "S-73",
+  "claimed_po_ref": "PO3",
+  "claimed_order_key": "harbor:4473",
+  "text": "S-73 refers to PO3 / harbor order 4473.",
+  "observed_at": "2026-12-12T12:00:00Z"
+}

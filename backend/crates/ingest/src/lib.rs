@@ -1,1 +1,14 @@
-//! Ingestion: synthetic portal renderer, capture adapters, source parsers, evidence and batches. Wave 1.
+//! Ingestion: synthetic portal renderer, capture adapters, source parsers, evidence and batches.
+
+pub mod batches;
+pub mod capture;
+pub mod error;
+pub mod evidence;
+mod fixtures;
+pub mod portal;
+pub mod sources;
+
+pub use error::IngestError;
+
+#[cfg(test)]
+mod testutil;
