@@ -399,6 +399,14 @@ fn transcript_from_the_bridge_log_keeps_turns_speakers_and_times_of_day() {
     assert!(lines.last().unwrap().ends_with("18:23 - AGENT: Thank you. Goodbye."), "{}", lines.last().unwrap());
     // Every line carries the day of the call (the log has none) in the export's order, day first.
     assert!(lines.iter().all(|l| l.starts_with(|c: char| c.is_ascii_digit()) && l.as_bytes()[2] == b'/' && l.as_bytes()[5] == b'/'), "{text}");
+    // The bridge colours its log when writing to a file too: a reset code sits between the speaker
+    // and the text, and the time is wrapped in a grey code. Both must still be read.
+    let coloured = "\u{1b}[90m19:19:53.000\u{1b}[0m \u{1b}[32mINF\u{1b}[0m \u{1b}[1mrsn: agent said\u{1b}[0m \u{1b}[1mtext=\u{1b}[0m\"Nine am or nine thirty?\"\n\
+        \u{1b}[90m19:20:12.000\u{1b}[0m \u{1b}[32mINF\u{1b}[0m \u{1b}[1mrsn: caller said\u{1b}[0m \u{1b}[1mtext=\u{1b}[0m\"Uh, nine A M.\"\n\
+        19:20:20.000 INF call terminated call_id=9E58 reason=\n";
+    let text = transcript_from_log(coloured, at("2026-12-12T19:19:39Z"));
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines, ["12/12/2026, 19:19 - AGENT: \"Nine am or nine thirty?\"", "12/12/2026, 19:20 - CLIENT: \"Uh, nine A M.\""], "{text}");
     // A line without a time of day keeps the previous line's; a log with no speech is no transcript.
     let late = transcript_from_log("18:24:10.000 INF rsn: agent said text=Hello.\nINF rsn: caller said text=Yes.\n", at("2026-12-12T10:00:00Z"));
     assert!(late.lines().nth(1).unwrap().ends_with("18:24 - CLIENT: Yes."), "{late}");

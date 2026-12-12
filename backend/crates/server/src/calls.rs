@@ -549,6 +549,26 @@ fn read_transcript(record_dir: &FsPath, started_at: Timestamp) -> Result<(String
     Ok((text, "bridge_log"))
 }
 
+/// The line without its terminal colour codes (ESC `[` parameters letter), which the bridge writes
+/// between the time, the level, the speaker and the text.
+fn plain(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        // `[`, then parameters, then the final byte that ends the code.
+        for c in chars.by_ref() {
+            if ('\u{40}'..='\u{7e}').contains(&c) && c != '[' {
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// The bridge logs each spoken line as `18:23:40.123 INF rsn: caller said text=...` (the agent's
 /// as `rsn: agent said`): a time of day on this server's clock, no date. This rebuilds them in the
 /// chat-export line the transcript reader takes, `DD/MM/YYYY, HH:mm - SPEAKER: text`, dated the
@@ -561,6 +581,8 @@ pub fn transcript_from_log(log: &str, started_at: Timestamp) -> String {
     let mut clock = local.time();
     let mut out = String::new();
     for line in log.lines() {
+        let line = plain(line);
+        let line = line.as_str();
         let (marker, speaker) = match (line.find(CALLER), line.find(AGENT)) {
             (Some(c), Some(a)) if c < a => (c + CALLER.len(), "CLIENT"),
             (Some(c), _) => (c + CALLER.len(), "CLIENT"),
