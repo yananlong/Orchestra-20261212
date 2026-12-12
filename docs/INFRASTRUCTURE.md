@@ -52,7 +52,7 @@ One query goes from a customer payment, through the order, to the supplier purch
 
 ## Partner products in the stack
 
-The aim is to use every partner product where it does real work. Status is a plan. Nothing is wired up yet, and the event notes ([INFO](INFO.md)) say little about Callosum, Consumer Labs, Seamflow and Contour, so confirm what each offers at the partner sessions before relying on the rows marked *to confirm*.
+The aim is to use every partner product with a known role where it does real work. Status is a plan. Nothing is wired up yet. The partners listed in [INFO](INFO.md) that are not in this table (Callosum, Consumer Labs, Seamflow, Contour) are left out until we know what they offer.
 
 | Partner | Use in the stack | Perk or access |
 |---|---|---|
@@ -64,12 +64,6 @@ The aim is to use every partner product where it does real work. Status is a pla
 | **brox.ai** | Digital twins of customers and of supplier contacts to test the pitch and the call scripts | £50 |
 | **VASA** (design partner) | Visual system for the dashboard ([Visual system](DESIGN.md)) | 3 months |
 | **Originator** | Session capture for the bonus prize. Turn it on at the start | £500 |
-| **Seamflow** (challenge partner) | Compliance and built-world workflows: approvals and handoffs around supplier terms. *To confirm* | Not listed |
-| **Consumer Labs** (challenge partner) | Consumer-facing side: customer chat and booking experience. *To confirm* | Not listed |
-| **Callosum** | *To confirm* what it offers. Candidate fit is agent orchestration or evaluation | Not listed |
-| **Contour** | *To confirm* what it offers | Not listed |
-
-Where a partner has no clear fit after the sessions, say so in the pitch instead of adding a token integration.
 
 ## Local development
 
