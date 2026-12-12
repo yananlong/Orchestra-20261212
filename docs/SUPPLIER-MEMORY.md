@@ -21,7 +21,7 @@ Beyond the demo, the TuringDB graph can serve as a company-specific memory about
 
 ## 2. Commitments checked against transactions
 
-An LLM reads WhatsApp text, transcribed voice notes (fal), OCR'd PDFs and the other sources listed [below](#input-sources). It emits `Commitment` nodes, for example "€800 for order 4471, free cancellation until 10 Dec, 30-day payment".
+An LLM reads WhatsApp text, transcribed voice notes (fal), OCR'd PDFs, spreadsheets, decks and the other sources listed [below](#input-sources). It emits `Commitment` nodes, for example "€800 for order 4471, free cancellation until 10 Dec, 30-day payment".
 
 - Each commitment links to its source `Message` or `Attachment` through an evidence ID.
 - `(Invoice)` is compared with `(Commitment)`. The €40 mismatch in the demo is the first case.
@@ -52,6 +52,37 @@ Keep embeddings of source passages and join them to graph nodes by evidence ID. 
 ## 7. Human sign-off for learned knowledge
 
 Agents propose facts and edges, such as "Rui is the person to call for urgent changes", with `confidence` and `asserted_by`. A person approves them. Keep inferred and confirmed facts in separate labels so unconfirmed guesses never feed a calculation. This matches the track line "Agents do the work. A person signs."
+
+## Input sources
+
+Everything below goes through the same ingest path as chats: normalise, strip personal data, write to the encrypted store, then load tokens and evidence pointers into TuringDB. One ingest is one commit.
+
+| Source | What it carries | How to ingest | Graph targets |
+| --- | --- | --- | --- |
+| **Excel / CSV** (rate sheets, price lists, allotments, PO trackers) | Rates by date and room or SKU, stock, order lists | Parse per sheet with `openpyxl` / `pandas`. Record file digest, sheet name and cell range as the evidence locator. Map columns to a template once per supplier, with LLM help for unfamiliar layouts, then confirm the mapping | `RateCard`, `Terms`, `PurchaseOrder`, `Service` |
+| **Word / PDF** (contracts, quotes, terms and conditions, certificates) | Payment days, cancellation, liability, validity dates | Extract text with layout (OCR when scanned). An LLM proposes `Commitment` and `Terms` with the clause number and page as the locator | `Contract`, `Terms`, `Commitment`, `Certification` |
+| **PowerPoint** (supplier pitches, QBR decks, capability slides) | Capabilities, capacity, headline prices, roadmap | Extract slide text, tables and speaker notes. Treat images as OCR candidates. Mark claims as `asserted_by` the supplier, lower confidence than a signed contract | `Service`, `Commitment`, `Metric` |
+| **Email** (Gmail or Outlook threads, with attachments) | Quotes, change requests, disputes | Thread to `Conversation`, message to `Message`. Attachments go through the file paths above | `Conversation`, `Message`, `Commitment`, `Incident` |
+| **Google Workspace** (Drive, Docs, Sheets, Slides, Calendar, Meet) | Shared supplier files, meeting notes, supplier meetings, call transcripts | Read through the Drive and Calendar APIs with a read-only scope and a change feed for incremental sync. Docs and Slides export to text, Sheets to CSV. Calendar events link a `Contact` to a meeting. Meet transcripts reuse the voice pipeline | Same targets as the file types, plus `Meeting` |
+| **Microsoft 365** (SharePoint, OneDrive, Teams) | The same material for Microsoft shops | Graph API with delta queries | As above |
+| **BI system** (Power BI, Looker, Metabase, Tableau, a warehouse) | Spend, volume, on-time delivery, margin by supplier | Do not copy the warehouse. Pull the supplier-level aggregates and the definition of each measure, and store them as `Metric` nodes with source, query and as-of time. Link BI supplier IDs to graph suppliers through `Alias` | `Metric`, `Supplier`, `Category` |
+| **ERP / accounting** (Xero, QuickBooks, NetSuite, SAP) | Authoritative POs, invoices, payments, vendor master | API or export. These outrank chat evidence for amounts, so mismatches are flagged both ways | `PurchaseOrder`, `Invoice`, `Payment`, `Supplier` |
+| **CRM / procurement tools** (HubSpot, Salesforce, Coupa) | Contacts, owners, onboarding status, approvals | API sync | `Contact`, `Supplier`, `SalesAgent` |
+| **Ticketing and shared inboxes** (Zendesk, Jira, Slack) | Incidents and escalations | Webhook or export | `Incident`, `Message` |
+| **Web and registries** (Firecrawl) | Public supplier sites, certifications, company registry data | Crawl with a stored capture for each page | `Certification`, `Supplier`, `Location` |
+
+### Rules for every source
+
+- **Authority order.** Signed contract, then ERP, then supplier email or document, then chat, then voice note, then web. When sources disagree, keep both facts, rank them, and show the conflict to a person. Do not overwrite.
+- **Provenance.** Each fact carries source type, evidence ID, locator (cell range, clause, slide, message), source time and observation time. The BI and warehouse rows also carry the query and its as-of time.
+- **Incremental sync.** Use change feeds or a stored digest per file. An unchanged file adds a re-observation marker, not new facts. A changed file produces a new `Terms` or `RateCard` that supersedes the old one.
+- **Spreadsheets are structured but untrusted.** Treat formulas, hidden sheets and macros as inert data. Never execute them. Escape cell text on display.
+- **Access.** Connectors use read-only, least-privilege scopes. Respect source permissions: record the source ACL on each document, and filter agent answers to the asking user's access. Mixing everyone's files into one graph without this leaks confidential terms between teams.
+- **Personal data.** Strip before the graph, as in [Privacy](#privacy). Contract signatories and email addresses are personal data.
+
+### Where this runs
+
+The extractors run as Modal jobs next to the existing ingest. An agent such as Claude can use connectors (Drive, email, calendar) as tools to fetch files. The extraction output is the same structured proposal either way, a `Commitment`, `Terms` or `Metric` with evidence, queued for the [sign-off](#7-human-sign-off-for-learned-knowledge) step.
 
 ## Privacy
 

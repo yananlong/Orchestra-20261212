@@ -14,7 +14,7 @@ A merchant can see a booking on a web page, discuss it in chat and receive a sup
 | [API contract](api-contract.md) | Authentication, requests, response fields and errors |
 | [Demo and delivery](demo-and-delivery.md) | Fixture arithmetic, attribution policy, run of show, schedule and acceptance checks |
 | [Voice and transcription](VOICE-AND-TRANSCRIPTION.md) | WhatsApp access limits, local Mac transcription, PolyAI ideas |
-| [Supplier memory](SUPPLIER-MEMORY.md) | Proposal: supplier knowledge graph, commitments and time-travel queries on TuringDB |
+| [Supplier memory](SUPPLIER-MEMORY.md) | Proposal: supplier knowledge graph, commitments, time-travel queries and extra inputs (Office files, Google Workspace, BI) on TuringDB |
 
 The critical review question is whether the merchant can explain a €40 margin change while the caller still hears the correct €300 balance. The design requires a live HTML capture by Firecrawl, two recoverable TuringDB snapshots and a live PolyAI browser conversation.
 

@@ -31,6 +31,8 @@ Platform listings ──┘   (Firecrawl, OCR, voice-note transcripts)    │ ra
                                      Agents: voice (PolyAI) · chat · reconciliation · attribution
 ```
 
+Planned additional inputs beyond chat and voice (spreadsheets, Word and PDF, decks, email, Google Workspace and Microsoft 365, BI, ERP and CRM) are listed in [Supplier memory](SUPPLIER-MEMORY.md#input-sources). They share the same ingest path.
+
 The React + Vite + TypeScript front-end talks to the Modal web endpoint, which reads from and writes to TuringDB.
 
 ## Graph schema (TuringDB)
