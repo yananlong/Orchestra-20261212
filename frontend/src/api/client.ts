@@ -2,6 +2,7 @@ import type {
   BatchKind, DecisionBody, DraftApproveBody, DraftSaveBody, Draft, DecisionRecord,
   AgentList, AgentRunList, IngestResponse, MemoryApproval, MemoryApproveBody, MemoryProposal, MemoryProposalBody,
   OrderList, OrderRead, ReviewDetail, ReviewList, SourcesOverview, TestPayView, TourBookingList, CaptureMode, CompetitorList,
+  ClientCallView,
 } from './types';
 
 export const MOCK: boolean = import.meta.env.VITE_MOCK === '1';
@@ -164,6 +165,14 @@ export const api = {
   competitors: (snapshot?: string | null) => read<CompetitorList>('/api/competitors', snapshot),
   testPay: (token: string) =>
     request<TestPayView>('GET', `/test-pay/${encodeURIComponent(token)}`),
+  /** Starts one call to the client of a booking. Nothing about the call comes from the browser. */
+  startCall: (bookingRef: string) =>
+    write<ClientCallView>('POST', `/api/bookings/${encodeURIComponent(bookingRef)}/call`, {}),
+  callState: (bookingRef: string) =>
+    read<ClientCallView>(`/api/bookings/${encodeURIComponent(bookingRef)}/call`),
+  /** Adds what the client said to the claims again, after a call whose import failed. Never calls. */
+  retryCallImport: (bookingRef: string) =>
+    write<ClientCallView>('POST', `/api/bookings/${encodeURIComponent(bookingRef)}/call/import`, {}),
 };
 
 export const NOT_FOUND_TEXT = 'We could not find that. It may have been removed, or the link may be wrong.';

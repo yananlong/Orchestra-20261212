@@ -85,7 +85,10 @@ async fn auth_shape_paging_and_updated_since() {
     assert_eq!(tb["data"].as_array().unwrap().len(), pecunia_ingest::portal::platform_rows("/reseller/bookings").unwrap().records.len());
     assert_eq!(tb["data"][0]["booking_ref"], "BK-7001");
     assert_eq!(tb["data"][0]["travellers"], json!(4));
-    assert_eq!(tb["as_of"], "2026-12-12T10:40:00Z");
+    // The reseller portal shows the start of the current ten-minute window as its update time.
+    let as_of = chrono::DateTime::parse_from_rfc3339(tb["as_of"].as_str().unwrap()).unwrap();
+    let age = chrono::Utc::now().signed_duration_since(as_of).num_seconds();
+    assert!((0..=600).contains(&age), "as_of {} is not current", tb["as_of"]);
     let t = res(base, "/platform-api/v1/tours").await;
     assert_eq!(t["data"].as_array().unwrap().len(), pecunia_ingest::portal::platform_rows("/reseller/tours").unwrap().records.len());
 

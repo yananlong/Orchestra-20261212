@@ -124,5 +124,6 @@ demo/reset.sh --dry-run                  # check what would happen, changes noth
 demo/reset.sh --port 8000                # fresh data, server, baseline and tourism ingest
 demo/advance.sh --port 8000              # drift: platform data moves, catalogue prices and seats move
 demo/refresh.sh --port 8000              # re-pull the competitor listings (free when simulated)
+demo/refresh-prices.sh --port 8000       # catalogue current, reseller re-read, local full crawl: acted-on comparison (no credits for the catalogue steps)
 demo/reset.sh --stop --port 8000         # stop only the server the script started
 ```

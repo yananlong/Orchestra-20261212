@@ -39,6 +39,8 @@ pub struct Inner {
     pub booking_events: Mutex<VecDeque<Value>>,
     /// Pull agents: pause flags and the run log (`agents.rs`).
     pub agents: crate::agents::AgentRegistry,
+    /// Operator-started client calls and the bridge processes they own (`calls.rs`).
+    pub calls: std::sync::Arc<crate::calls::CallRegistry>,
 }
 
 pub type AppState = Arc<Inner>;
@@ -47,6 +49,7 @@ pub async fn build_state(settings: Settings, gateway: GatewayClient, clock: Arc<
     let ledger = Ledger::open(&settings.data_dir.join("ledger"), gateway, clock.clone()).await.map_err(|e| format!("ledger: {e}"))?;
     let evidence = EvidenceStore::new(settings.data_dir.join("evidence"), &settings.evidence_key).map_err(|e| e.to_string())?;
     let store = Store::open(&settings.data_dir)?;
+    let calls = std::sync::Arc::new(crate::calls::CallRegistry::new(crate::calls::CallConfig::from_env(&settings.data_dir)));
     let st = Arc::new(Inner {
         capture_base: RwLock::new(settings.origin.clone()),
         settings,
@@ -61,6 +64,7 @@ pub async fn build_state(settings: Settings, gateway: GatewayClient, clock: Arc<
         rate_limit: std::env::var("PECUNIA_VOICE_RATE_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(120),
         booking_events: Mutex::new(VecDeque::new()),
         agents: crate::agents::AgentRegistry::new(),
+        calls,
     });
     // A restored failed, unknown or half-finished portal refresh fences every link before readiness.
     let portal_ok = st.ledger.health().latest(PORTAL_SOURCE).is_some_and(|r| r.state == HealthState::Fresh);

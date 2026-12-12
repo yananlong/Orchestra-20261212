@@ -647,17 +647,22 @@ fn read_call(out: &mut [ParsedMessage], opts: &TranscriptOptions) {
             Some(k) if m.link_tier == LinkTier::ExactOrderLevel && m.message.sender_role == SenderRole::Customer => k.clone(),
             _ => continue,
         };
+        // An anchored pickup phrase keeps precedence. For the other fields the call reading wins over
+        // the line-level confirmation of the same field: it carries the call's origin, time and
+        // marker, and the confirmation is dropped so the value is not published twice.
+        let mut confirmations = std::mem::take(&mut m.confirmations);
         m.call_claims = stmts
             .into_iter()
-            .filter(|s| match s.field {
-                "pickup" => m.pickup_claim.is_none(),
-                f => !m.confirmations.iter().any(|c| c.field == f),
-            })
+            .filter(|s| s.field != "pickup" || m.pickup_claim.is_none())
             .map(|mut s| {
+                if s.field != "pickup" {
+                    confirmations.retain(|c| c.field != s.field || c.order_key != key);
+                }
                 s.order_key = key.clone();
                 s
             })
             .collect();
+        m.confirmations = confirmations;
     }
 }
 

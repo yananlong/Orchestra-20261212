@@ -228,7 +228,8 @@ fn count(g: Option<&Graph>, label: &str) -> usize {
 
 /// (price, seats) per slot of an offer's `slot_prices` property.
 fn slots(o: &crate::graph::M) -> Vec<(String, String)> {
-    s(o, "slot_prices")
+    s(o, "time_slots")
+        .or_else(|| s(o, "slot_prices"))
         .map(|v| v.split(';').filter_map(|r| r.split('|').collect::<Vec<_>>().get(2..4).map(|x| (x[0].to_owned(), x[1].to_owned()))).collect())
         .unwrap_or_default()
 }
@@ -257,7 +258,9 @@ fn diff(before: Option<&Graph>, after: Option<&Graph>, competitor: bool) -> (Val
         c["offers_updated"] = json!(updated);
         c["price_changes"] = json!(price);
         c["seats_changes"] = json!(seats);
-        any |= new + updated > 0;
+        // A catalogue pull is a change only when an offer changed; each pull legitimately records
+        // new evidence of the pages it read.
+        any = new + updated > 0;
     }
     (c, any)
 }

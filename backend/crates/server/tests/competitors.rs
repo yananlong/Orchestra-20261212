@@ -35,10 +35,12 @@ async fn catalogue(pages: Arc<Mutex<Option<Vec<(String, String)>>>>) -> String {
     format!("http://{addr}")
 }
 
-const UPDATED: &str = "2026-12-12T10:45:00Z";
-
 fn page(body: &str) -> String {
-    format!("<html><body><main>{body}</main><footer class=\"site-footer\"><p class=\"muted\">Catalogue last updated 2026-12-12T10:45:00Z. Rivalview is a standalone competitor catalogue.</p></footer></body></html>")
+    page_at(body, "2026-12-12T10:45:00Z")
+}
+
+fn page_at(body: &str, updated: &str) -> String {
+    format!("<html><body><main>{body}</main><footer class=\"site-footer\"><p class=\"muted\">Catalogue last updated {updated}. Rivalview is a standalone competitor catalogue.</p></footer></body></html>")
 }
 
 /// A tour's card on a listing page `depth` levels below `/catalogue/` (hrefs are relative).
@@ -54,23 +56,29 @@ fn tour_page(id: &str, title: &str, price: &str, updated: &str, group: &str, max
     let rows: String = slots.iter().map(|(d, t, seats, p)| format!("<tr><td>{d}</td><td>{t}</td><td class=\"num\">{seats}</td><td class=\"num\">{p}</td></tr>")).collect();
     let group_size = max_group.map(|n| format!(" · maximum group size {n}.")).unwrap_or_default();
     // The terms the page states beside its price, consistent with the price text (as the generated pages are).
-    let terms = format!("{}, {}", if price.starts_with('£') { "GBP" } else { "EUR" }, if price.ends_with("per group") { "per_group" } else { "per_person" });
+    let terms = format!("{}, {}", if price.starts_with('€') { "EUR" } else { "GBP" }, if price.ends_with("per group") { "per_group" } else { "per_person" });
     page(&format!(
-        "<h1>{title}</h1><p class=\"muted\">Christmas lights &amp; evening walk · offered by Lantern Walks London</p><p class=\"price\">{price} <span class=\"muted\">({terms})</span></p><p>Tour id <code>{id}</code> · last updated <time datetime=\"{updated}\">{updated}</time></p><h2>Overview</h2><p>A walk.</p><h2>What's included</h2><ul><li>Guide</li><li>Mulled wine</li></ul><h2>Meeting or pickup point</h2><p>Charing Cross Station entrance (Westminster)</p><h2>Duration and group size</h2><p>Duration 2 hr{group_size}</p><h2>Availability and price by time slot</h2><table class=\"table\"><tr><th>Date</th><th>Time</th><th>Seats left</th><th>Price</th></tr>{rows}</table><h2>Cancellation policy</h2><p>Free cancellation up to 24 hours before the start.</p><section id=\"similar\"><h2>Similar tours from other operators</h2><p class=\"muted\">Near-identical offers in the same comparison group ({group}).</p></section>"
+        "<h1>{title}</h1><p class=\"muted\">Christmas lights &amp; evening walk · offered by Lantern Walks London</p><p class=\"price\">{price} <span class=\"muted\">({terms})</span></p><p>Tour id <code>{id}</code> · last updated <time datetime=\"{updated}\">{updated}</time></p><h2>Overview</h2><p>A walk.</p><h2>What's included</h2><ul><li>Guide</li><li>Mulled wine</li></ul><h2>Meeting or pickup point</h2><p>Charing Cross Station entrance (Westminster)</p><h2>Duration and group size</h2><p>Duration 2 hr{group_size}</p><h2>Availability and price by time slot</h2><p>Saturday and Sunday</p><table class=\"table\"><tr><th>Date</th><th>Time</th><th>Seats left</th><th>Price</th></tr>{rows}</table><h2>Cancellation policy</h2><p>Free cancellation up to 24 hours before the start.</p><section id=\"similar\"><h2>Similar tours from other operators</h2><p class=\"muted\">Near-identical offers in the same comparison group ({group}).</p></section>"
     ))
 }
 
-/// The catalogue's pages. Prices are per person in EUR unless stated; the configuration states
+/// The catalogue's pages. Prices are per person in GBP unless stated; the configuration states
 /// that displayed prices are final (fees and taxes included).
 fn pages() -> Vec<(String, String)> {
+    pages_at("2026-12-12T10:45:00Z")
+}
+
+/// The catalogue as generated at `updated` (every page carries that stamp; one tour is older).
+fn pages_at(updated: &str) -> Vec<(String, String)> {
+    let updated = updated;
     let stale = "2026-12-12T09:00:00Z";
-    let lights = |price: &str| card("", "S-001", "Christmas Lights Evening Walking Tour", price, UPDATED, "2026-12-13 18:30: 3 seats left; 2026-12-13 19:00: 5 seats left");
+    let lights = |price: &str| card("", "S-001", "Christmas Lights Evening Walking Tour", price, updated, "2026-12-13 18:30: 3 seats left; 2026-12-13 19:00: 5 seats left");
     let index_cards = format!(
         "{}{}{}{}",
-        lights("€21.50 per person"),
-        card("", "S-002", "Christmas Lights Evening Walking Tour", "£17.00 per person", UPDATED, ""),
-        card("", "S-003", "Christmas Lights Evening Walking Tour", "€60.00 per group", UPDATED, ""),
-        card("", "S-004", "Tower of London and Thames River Cruise", "€50.00 per person", stale, ""),
+        lights("£21.50 per person"),
+        card("", "S-002", "Christmas Lights Evening Walking Tour", "€17.00 per person", updated, ""),
+        card("", "S-003", "Christmas Lights Evening Walking Tour", "£60.00 per group", updated, ""),
+        card("", "S-004", "Tower of London and Thames River Cruise", "£50.00 per person", stale, ""),
     );
     vec![
         // The index: four tours and the link to the next listing page.
@@ -80,19 +88,19 @@ fn pages() -> Vec<(String, String)> {
             "/catalogue/listing/page-2.html".to_owned(),
             page(&format!(
                 "{}{}{}{}",
-                card("../", "S-006", "Borough Market Food Tasting Tour", "£35.00 per person", UPDATED, ""),
-                card("../", "S-005", "Christmas Lights Evening Walking Tour (small group)", "€30.00 per person", UPDATED, ""),
-                card("../", "S-007", "Christmas Lights Evening Walking Tour", "Price on request", UPDATED, ""),
+                card("../", "S-006", "Borough Market Food Tasting Tour", "€35.00 per person", updated, ""),
+                card("../", "S-005", "Christmas Lights Evening Walking Tour (small group)", "£30.00 per person", updated, ""),
+                card("../", "S-007", "Christmas Lights Evening Walking Tour", "Price on request", updated, ""),
                 ""
             )),
         ),
         // Tour pages with the full terms.
-        ("/catalogue/tours/S-001.html".to_owned(), tour_page("S-001", "Christmas Lights Evening Walking Tour", "€21.50 per person", UPDATED, "g-lights", None, &[("2026-12-13", "18:30", 3, "€20.00"), ("2026-12-13", "19:00", 5, "€21.00"), ("2026-12-14", "18:30", 0, "€19.00")])),
-        ("/catalogue/tours/S-002.html".to_owned(), tour_page("S-002", "Christmas Lights Evening Walking Tour", "£17.00 per person", UPDATED, "g-lights", None, &[])),
-        ("/catalogue/tours/S-003.html".to_owned(), tour_page("S-003", "Christmas Lights Evening Walking Tour", "€60.00 per group", UPDATED, "g-lights", None, &[])),
-        ("/catalogue/tours/S-004.html".to_owned(), tour_page("S-004", "Tower of London and Thames River Cruise", "€50.00 per person", stale, "g-tower", Some(2), &[])),
-        ("/catalogue/tours/S-006.html".to_owned(), tour_page("S-006", "Borough Market Food Tasting Tour", "£35.00 per person", UPDATED, "g-borough", None, &[])),
-        ("/catalogue/tours/S-005.html".to_owned(), tour_page("S-005", "Christmas Lights Evening Walking Tour (small group)", "€30.00 per person", UPDATED, "g-lights", None, &[])),
+        ("/catalogue/tours/S-001.html".to_owned(), tour_page("S-001", "Christmas Lights Evening Walking Tour", "£21.50 per person", updated, "g-lights", None, &[("2026-12-13", "18:30", 3, "£20.00"), ("2026-12-13", "19:00", 5, "£21.00"), ("2026-12-14", "18:30", 0, "£19.00")])),
+        ("/catalogue/tours/S-002.html".to_owned(), tour_page("S-002", "Christmas Lights Evening Walking Tour", "€17.00 per person", updated, "g-lights", None, &[])),
+        ("/catalogue/tours/S-003.html".to_owned(), tour_page("S-003", "Christmas Lights Evening Walking Tour", "£60.00 per group", updated, "g-lights", Some(2), &[])),
+        ("/catalogue/tours/S-004.html".to_owned(), tour_page("S-004", "Tower of London and Thames River Cruise", "£50.00 per person", stale, "g-tower", Some(2), &[])),
+        ("/catalogue/tours/S-006.html".to_owned(), tour_page("S-006", "Borough Market Food Tasting Tour", "€35.00 per person", updated, "g-borough", None, &[])),
+        ("/catalogue/tours/S-005.html".to_owned(), tour_page("S-005", "Christmas Lights Evening Walking Tour (small group)", "£30.00 per person", updated, "g-lights", None, &[])),
         // A page that fails validation: its price is not stated, so it is held.
         ("/catalogue/tours/S-007.html".to_owned(), page("<h1>Christmas Lights Evening Walking Tour</h1><p class=\"price\">Price on request</p><p>Tour id <code>S-007</code> · last updated <time datetime=\"2026-12-12T10:45:00Z\">x</time></p>")),
     ]
@@ -167,14 +175,6 @@ async fn competitor_catalogue_capture_and_comparison() {
     assert!(srv.state.portal_fresh(), "a competitor capture neither freshens nor stales the portal");
     // Re-capturing imports nothing new and publishes a new snapshot.
     let again = api.post("/api/admin/ingest", "c-cap-2", json!({ "batch": "competitor_catalogue", "mode": "catalogue_full" })).await;
-    {
-        let (g1, _) = srv.state.graph(Some(&comp)).await.unwrap().unwrap();
-        let (g2, _) = srv.state.graph(Some(again.body["snapshot"].as_str().unwrap())).await.unwrap().unwrap();
-        let o1 = g1.all("Offer")[0];
-        let o2 = g2.all("Offer")[0];
-        let diffs: Vec<String> = o2.iter().filter(|(k, v)| o1.get(*k) != Some(v)).map(|(k, _)| k.clone()).collect();
-        panic!("n {} {}; changed props: {diffs:?}", g1.all("Offer").len(), g2.all("Offer").len());
-    }
     assert_eq!(again.status, 200, "{}", again.text);
     assert_eq!(again.body["imported"]["offers"], 0);
 
@@ -187,15 +187,17 @@ async fn competitor_catalogue_capture_and_comparison() {
     assert!(list.body["reason"].is_null());
     assert_eq!(api.cache_headers.lock().unwrap().last().and_then(Option::as_deref), Some("no-store"));
     let refs: Vec<String> = list.body["comparisons"].as_array().unwrap().iter().map(|r| r["booking"]["booking_ref"].as_str().unwrap().to_owned()).collect();
-    assert_eq!(refs, ["BK-7001", "BK-7003", "BK-7002", "BK-7004"], "undercuts first, then the mismatch, the withheld one and the unpriced booking");
+    assert_eq!(&refs[..4], ["BK-7001", "BK-7002", "BK-7003", "BK-7004"], "the undercut first, then the withheld lower price, the currency mismatch and the unpriced booking");
+    // Every other booking (no matching offer) follows, and no later row is an undercut.
+    assert!(refs[4..].iter().all(|r| row(&list.body, r)["status"] == "non_actionable"), "{refs:?}");
     assert_eq!(list.body["competitor_sources"][0]["state"], "fresh");
 
-    // BK-7001: Christmas lights for four at €96.00; the competitor's 18:30 slot is €20.00 a head.
+    // BK-7001: Christmas lights for four at £96.00; the competitor's 18:30 slot is £20.00 a head.
     let r = row(&list.body, "BK-7001");
     assert_eq!((r["verdict"].as_str().unwrap(), r["status"].as_str().unwrap()), ("exact_cheaper", "actionable"));
     assert_eq!(r["match"], json!({ "kind": "exact", "basis": "title", "mapping_source": "title", "candidates": 3, "refused": { "currency_mismatch": 1, "party_exceeds_capacity": 1 } }));
     assert_eq!(r["our_price"]["amount_cents"], 9600);
-    assert_eq!(r["our_price"]["currency"], "EUR");
+    assert_eq!(r["our_price"]["currency"], "GBP");
     assert_eq!(r["offer"]["offer_ref"], "S-001");
     assert_eq!(r["offer"]["all_in_cents"], 8000);
     assert_eq!(r["offer"]["priced_from"], "slot:2026-12-13 18:30");
@@ -207,15 +209,17 @@ async fn competitor_catalogue_capture_and_comparison() {
     assert_eq!(r["offer"]["inclusions"], "Guide, Mulled wine");
     assert_eq!(r["offer"]["cancellation"], "Free cancellation up to 24 hours before the start.");
     assert_eq!(r["offer"]["fees_taxes"], "included");
+    assert_eq!(r["offer"]["availability"], "Saturday and Sunday");
+    assert_eq!(r["offer"]["capture_id"].as_str().unwrap().starts_with("simulated:crawl-"), true, "{}", r["offer"]["capture_id"]);
     assert_eq!(r["price_difference_cents"], -1600);
     assert_eq!(r["eligibility"]["eligible"], true);
-    assert!(r["reasons"].as_array().unwrap().is_empty());
+    assert!(r["reasons"].as_array().unwrap().is_empty(), "{}", r["reasons"]);
 
-    // BK-7003: Borough Market for two at €90.00; the only exact offer is in GBP.
+    // BK-7003: Borough Market for two at £90.00; the only exact offer is in GBP.
     let r = row(&list.body, "BK-7003");
     assert_eq!((r["verdict"].as_str().unwrap(), r["status"].as_str().unwrap(), r["reasons"].clone()), ("not_comparable", "non_actionable", json!(["currency_mismatch"])));
     assert_eq!(r["match"]["kind"], "exact");
-    assert_eq!(r["offer"]["currency"], "GBP");
+    assert_eq!(r["offer"]["currency"], "EUR");
     assert!(r["price_difference_cents"].is_null(), "no amount is converted or compared across currencies");
 
     // BK-7002: the exact offer is cheaper, but its record is hours old: withheld, with the reason.
@@ -251,6 +255,7 @@ async fn competitor_catalogue_capture_and_comparison() {
 
     // A failed competitor capture is that source's failure alone: 502, nothing published, the
     // portal still fresh, every comparison withheld with the later failure as the reason.
+    let portal_fresh_before = srv.state.portal_fresh();
     *served.lock().unwrap() = None;
     let failed = api.ingest("c-cap-3", "competitor_catalogue").await;
     assert_eq!(failed.status, 502, "{}", failed.text);
@@ -258,7 +263,7 @@ async fn competitor_catalogue_capture_and_comparison() {
     assert_eq!(h.latest("competitor:london-catalogue").unwrap().state, HealthState::Failed);
     assert_eq!(h.latest("competitor:london-catalogue").unwrap().error.as_deref(), Some("portal_unavailable"));
     assert_eq!(h.latest("portal").unwrap().revision, portal_rev.revision, "the portal's health revision is untouched");
-    assert!(srv.state.portal_fresh());
+    assert_eq!(srv.state.portal_fresh(), portal_fresh_before, "the competitor failure changes nothing for the portal (it is stale only by its own age)");
     let after = api.get("/api/competitors").await;
     assert_eq!(after.body["competitor_sources"][0]["state"], "failed");
     let r = row(&after.body, "BK-7001");
@@ -267,7 +272,8 @@ async fn competitor_catalogue_capture_and_comparison() {
     assert!(r["reasons"].as_array().unwrap().contains(&json!("reference:too_old")));
     assert!(r["offer"]["source_url"].as_str().unwrap().ends_with("/catalogue/tours/S-001.html"), "the offer stays visible as last-observed evidence");
     // Recovery: a later successful capture clears the failure.
-    *served.lock().unwrap() = Some(pages());
+    // The catalogue has since been regenerated: fresh stamps, as a real site would have.
+    *served.lock().unwrap() = Some(pages_at("2026-12-12T11:11:00Z"));
     clock.set(at("2026-12-12T11:11:00Z"));
     let site2 = portal(Arc::new(Mutex::new(Mode::Normal))).await;
     srv.state.set_capture_base(&site2);
@@ -276,5 +282,8 @@ async fn competitor_catalogue_capture_and_comparison() {
     assert_eq!(ok.status, 200, "{}", ok.text);
     let latest = api.get("/api/competitors").await;
     let r = row(&latest.body, "BK-7001");
-    assert_eq!((r["verdict"].as_str().unwrap(), r["status"].as_str().unwrap()), ("exact_cheaper", "actionable"));
+    // The competitor side is current again and no read has failed since; our own portal page
+    // shows a current update time, so the comparison is actionable again.
+    assert_eq!((r["verdict"].as_str().unwrap(), r["status"].as_str().unwrap()), ("exact_cheaper", "actionable"), "{}", r);
+    assert_eq!(r["reasons"], json!([]), "{}", r["reasons"]);
 }

@@ -10,6 +10,8 @@ axum app over the ledger. `lib.rs` exposes `build_app(state)`, `build_state(sett
 ## Routes implemented
 `GET /health` (`{"ready":true}` / 503 `{"ready":false}`), `POST /api/admin/ingest` (baseline, late_invoice, grouped_invoice, supplier_clarification, refresh), `GET /api/reviews`, `GET /api/reviews/{id}`, `PUT /api/reviews/{id}/draft`, `POST /api/reviews/{id}/draft/approve`, `POST /api/reviews/{id}/decision` (`pickup_resolution`, `unit_meaning_case`, `identity_mapping`, `duplicate_bundle_classification` (alias `duplicate_classification`), `grouped_bill_allocation` (alias `grouped_allocation`)), `POST /api/memory/proposals`, `POST /api/memory/proposals/{id}/approve`, `GET /api/orders[/{id}]` (`?snapshot=`), `GET /api/competitors` (envelope with no offers), `POST /api/voice/booking`, `POST /api/voice/payment-link`, `GET /test-pay/{token}`, `GET /merchant/{orders,bookings,settlements}` (from `portal::render`), static `frontend/dist` with SPA fallback. Unknown `/api/*` is a JSON 404.
 
+Added (operator calls, `src/calls.rs`, `tests/client_call_launch.rs`): `POST /api/bookings/{booking_ref}/call` (operator key, Idempotency-Key required, empty body; starts one call and returns 202 `{"call": CallView}`; 409 `call_in_progress` while any call runs, 422 `client_phone_missing`, 503 `calling_not_configured` or `call_bridge_failed_to_start`), `GET /api/bookings/{booking_ref}/call` (`{"booking_ref","call": CallView|null}`, latest call of that booking, for polling), `POST /api/bookings/{booking_ref}/call/import` (adds the transcript of an `import_failed` call again under the same idempotency key; 409 `import_not_retryable` otherwise; never places a call). `CallView` = `{id, booking_ref, state: calling|importing|done|import_failed|failed|stopped, started_at, finished_at (UTC instants, seconds), started_by, client_phone (masked, last 4 digits), exit_code, error, transcript_source: file|bridge_log|null, imported, snapshot}`. The number, the call key and the record directory come from the environment only and are never in a response.
+
 Added (not in the contract): `GET /api/operator/events` returning `{events:[VoiceEvent]}`; the same list is embedded as `voice_events` in the orders and reviews envelopes (what the frontend reads). Latest only, never in historical mode.
 
 ## Behaviour
@@ -95,6 +97,34 @@ The bundled customer message m21 now carries a synthetic name, email, phone, a v
 - Test: `tests/tourism.rs`.
 
 ## Call transcripts and the static competitor catalogue (latest scope)
+
+### Operator calls to a client (`src/calls.rs`)
+
+- `CallConfig::from_env` reads, at server start only: `POLYAI_API_KEY` (passed to the bridge child and
+  nothing else; never logged), `PECUNIA_CALL_BRIDGE` (bridge binary), `PECUNIA_CALL_BRIDGE_DIR` (its
+  working directory), `PECUNIA_CALL_RECORD_DIR` (default `<PECUNIA_DATA_DIR>/calls`) and
+  `PECUNIA_CALL_CLIENT_PHONES` (`booking-ref:+15551234567,...`; the graph holds no phone numbers, so
+  this is the only source of a client's number). Without bridge, directory or key, `POST .../call`
+  answers 503 `calling_not_configured`; without a number for the booking, 422 `client_phone_missing`.
+- `CallRegistry::start` runs the bridge as a child process the way the graph gateway is run
+  (`std::process::Command`, own process group, environment cleared except `PATH`, `HOME`, `TMPDIR`,
+  `LANG`, proxy variables, `POLYAI_API_KEY` and `RSN_RECORD_DIR=<record dir>/call-<id>`), stdout and
+  stderr appended to `<record dir>/call-<id>/bridge.log` (0600). Only one call runs at a time
+  (409 `call_in_progress`). A tokio task waits for the child; on exit the transcript is imported in
+  process through `ingest_route::ingest` (`tourism_transcript`, the booking's platform, Idempotency-Key
+  `call-import-<call id>`, so every retry replays or conflicts, never doubles). `transcript-whatsapp.txt`
+  from the bridge wins (`transcript_source: file`); when the bridge wrote none, the transcript is
+  rebuilt from the bridge's log lines `rsn: caller said` / `rsn: agent said` (`bridge_log`; date from
+  the call start on the server's clock, speakers `AGENT` and `CLIENT`). A non-zero exit is `failed`
+  (`bridge_exit_N`, `bridge_ended_by_signal`), nothing imported. A missing, empty or oversized
+  transcript is `import_failed` and only `POST .../call/import` retries it.
+- `calls::shutdown(&state)` runs after the scheduler stops: the bridge's process group gets SIGTERM,
+  up to 10 s to exit, then SIGKILL; the call is marked `stopped` and nothing is imported.
+- Call records live in memory (newest 100). A restarted server forgets them; recordings and logs
+  stay in the record directory.
+- Tests: `tests/client_call_launch.rs` with a fake launcher (success with log fallback and with a
+  transcript file, second start 409, bridge exit 3, missing transcript then import-only retry,
+  server stop). No test places a call.
 
 - `POST /api/admin/ingest` accepts `{"batch":"tourism_transcript","text","booking_ref"?,"platform"?,"speakers"?}`
   (`ingest_route::transcript_ingest`): operator auth, Idempotency-Key required (replay returns the

@@ -276,6 +276,9 @@ export interface DecisionRecord {
   reviewer: string;
   decided_at: string;
   approved_value?: PickupValue | null;
+  /** Tour confirmation decisions: the booking details they settle, by field, as the backend stores them. */
+  confirmed_fields?: string[];
+  confirmations?: Record<string, unknown>;
   evidence_ids: string[];
   rationale: string;
   stale?: boolean;
@@ -292,6 +295,29 @@ export interface RuleVersion {
   state: 'proposed' | 'approved';
 }
 
+/** One call from the operator to a client. Times are UTC instants; the phone number is masked. */
+export interface ClientCall {
+  id: string;
+  booking_ref: string;
+  state: 'calling' | 'importing' | 'done' | 'import_failed' | 'failed' | 'stopped' | string;
+  started_at: string | null;
+  finished_at: string | null;
+  started_by: string | null;
+  client_phone: string;
+  exit_code: number | null;
+  /** Why the call or its import did not finish, or null when it did. */
+  error: string | null;
+  /** Where the transcript came from: the bridge's own file or its log. */
+  transcript_source: 'file' | 'bridge_log' | null;
+  imported: Record<string, number> | null;
+  snapshot: string | null;
+}
+
+export interface ClientCallView {
+  booking_ref: string;
+  call: ClientCall | null;
+}
+
 export interface ReviewDetail extends Envelope {
   case: ReviewCaseSummary;
   claims: Claim[];
@@ -303,6 +329,8 @@ export interface ReviewDetail extends Envelope {
   grouped_bill?: GroupedBill | null;
   classification_items?: ClassificationItem[];
   applied_rule?: RuleVersion | null;
+  /** Tour confirmation cases: the booking details whose claims disagree. */
+  conflicted_fields?: string[];
 }
 
 export type DecisionKind =
@@ -310,7 +338,8 @@ export type DecisionKind =
   | 'unit_meaning_case'
   | 'identity_mapping'
   | 'duplicate_bundle_classification'
-  | 'grouped_bill_allocation';
+  | 'grouped_bill_allocation'
+  | 'tour_confirmation_resolution';
 
 export interface PickupDecisionBody {
   kind: 'pickup_resolution';
@@ -347,12 +376,24 @@ export interface AllocationDecisionBody {
   rationale: string;
   dependency_revision: string;
 }
+/** One conflicted detail of a tour booking as the reviewer confirms it: a claim on record, or a pickup time they enter. */
+export type TourConfirmation =
+  | { choice: 'claim'; field: string; claim_id: string }
+  | { choice: 'other_time'; field: string; date: string; time: string; timezone: string };
+export interface TourConfirmationDecisionBody {
+  kind: 'tour_confirmation_resolution';
+  confirmations: TourConfirmation[];
+  evidence_ids: string[];
+  rationale: string;
+  dependency_revision: string;
+}
 export type DecisionBody =
   | PickupDecisionBody
   | UnitMeaningDecisionBody
   | IdentityDecisionBody
   | ClassificationDecisionBody
-  | AllocationDecisionBody;
+  | AllocationDecisionBody
+  | TourConfirmationDecisionBody;
 
 export interface DraftSaveBody {
   text: string;
@@ -581,6 +622,9 @@ export interface TourField {
   value: unknown;
   portal_value?: unknown;
   confirmed_value?: unknown;
+  /** `operator` when a review decision settled the field, `customer` when the client's confirmations agree. */
+  confirmed_by?: string | null;
+  decision_id?: string | null;
   claims: TourClaim[];
   evidence_ids: string[];
 }

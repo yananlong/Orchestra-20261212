@@ -340,8 +340,17 @@ fn transcript(text: &str, default_key: Option<&str>, speakers: &[(&str, &str)]) 
     crate::sources::parse_tourism_transcript_txt(text, &wa_export(), &opts).unwrap()
 }
 
+/// What a line states: its anchored confirmations, its call statements and its anchored pickup
+/// claim. A field appears once (the call reading replaces the confirmation of the same field).
 fn fields(m: &crate::sources::ParsedMessage) -> Vec<(&str, String)> {
     let mut v: Vec<(&str, String)> = m.confirmations.iter().map(|c| (c.field, c.value.clone())).collect();
+    for c in &m.call_claims {
+        let value = match c.field {
+            "pickup" => format!("{} {} {}", c.date.unwrap_or_default(), c.time.map(|t| t.format("%H:%M").to_string()).unwrap_or_default(), c.timezone.as_deref().unwrap_or("")),
+            _ => c.value.clone(),
+        };
+        v.push((c.field, value));
+    }
     if let Some(p) = &m.pickup_claim {
         v.push(("pickup", format!("{} {} {}", p.date, p.time.format("%H:%M"), p.timezone)));
     }
@@ -531,7 +540,6 @@ fn tourism_transcript_batch_publishes_claims_against_known_bookings() {
         text: CALL_4471, default_order_key: Some("harbor:4471".into()), products: vec![], speaker_roles: vec![], booking_timezones: vec![("harbor:4471".into(), "Europe/London".into())], pickup_cases: vec![("harbor:4471".into(), "case:pickup-4471".into())],
     };
     let hb = build_tourism_transcript_batch(&call, &[], "k-h2", &cx).unwrap();
-    let mine: Vec<_> = hb.nodes.iter().filter(|n| n.label == "Claim" && n.props["origin"] == Scalar::Str("client_call".into())).collect();
     let mine: Vec<_> = hb.nodes.iter().filter(|n| n.label == "Claim" && n.props["origin"] == Scalar::Str("client_call".into())).collect();
     let prop = |f: &str, k: &str| mine.iter().find(|n| n.props.get("field") == Some(&Scalar::Str(f.into()))).unwrap().props.get(k).cloned().unwrap_or(Scalar::Null);
     assert_eq!((prop("pickup", "time"), prop("pickup", "date"), prop("pickup", "missing"), prop("pickup", "timezone"), prop("pickup", "timezone_source")), (Scalar::Str("19:00".into()), Scalar::Null, Scalar::Str("date".into()), Scalar::Str("Europe/London".into()), Scalar::Str("default".into())));

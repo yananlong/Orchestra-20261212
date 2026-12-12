@@ -84,6 +84,17 @@ fn tick_time(n: u32) -> String {
     format!("2026-12-12T11:{:02}:00Z", 5 * n)
 }
 
+/// Timestamp of tick `n` changes on a page whose rows carry a live source time (the reseller pages
+/// show the current ten-minute window): five minutes per tick after the newest row, so a changed row
+/// is always newer than the rows it sits beside and `updated_since` still returns only the changes.
+fn tick_time_after(rows: &[JsonRecord], n: u32) -> String {
+    let newest = rows.iter().map(updated_at).filter_map(|t| DateTime::parse_from_rfc3339(t).ok()).max();
+    match newest {
+        Some(t) => (t.to_utc() + chrono::Duration::minutes(5 * i64::from(n))).to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        None => tick_time(n),
+    }
+}
+
 fn set(r: &mut JsonRecord, k: &str, v: Value) {
     r.insert(k.to_owned(), v);
 }
@@ -116,17 +127,18 @@ fn rows_at(path: &str, tick: u32) -> (Vec<JsonRecord>, Vec<JsonRecord>) {
         }
     }
     if path == "/reseller/bookings" {
+        let (t2, t3) = (tick_time_after(&rows, 2), tick_time_after(&rows, 3));
         if tick >= 2 {
             if let Some(r) = find(&mut rows, "booking_ref", "BK-7005") {
                 set(r, "pickup_time", json!("10:30"));
-                set(r, "updated_at", json!(tick_time(2)));
+                set(r, "updated_at", json!(t2));
             }
         }
         if tick >= 3 {
             rows.push(
                 json!({"platform": "tideline", "booking_ref": "BK-7013", "customer_ref": "C6", "booking_status": "awaiting_confirmation", "product_id": "T-07",
                     "travellers": 2, "pickup_point": "Greenwich Pier", "pickup_date": "2026-12-14", "pickup_time": "13:00", "pickup_timezone": "Europe/London",
-                    "price_cents": 10400, "currency": "EUR", "updated_at": tick_time(3)})
+                    "price_cents": 10400, "currency": "GBP", "updated_at": t3})
                 .as_object()
                 .cloned()
                 .expect("object"),

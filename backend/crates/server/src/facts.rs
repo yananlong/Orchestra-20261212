@@ -292,6 +292,12 @@ pub fn case_rev(g: &Graph, c: &M) -> String {
                 extra.push(format!("{}|{:?}|{}", key(po), i(po, "agreed_cents"), s(po, "evidence_id").unwrap_or("")));
             }
         }
+        Some("tour_confirmation_conflict") => {
+            // Every claim on the booking: a later call or message that changes the claims reopens the case.
+            if let Some(o) = affected.first() {
+                extra.extend(g.all("Claim").into_iter().filter(|c| s(c, "subject") == Some(o.as_str())).map(|c| key(c).to_owned()));
+            }
+        }
         Some("unit_mismatch") => extra.extend(affected.iter().cloned()),
         Some("identity_ambiguity") => {
             if let Some(l) = affected.first().and_then(|k| g.get("InvoiceLine", k)) {
@@ -350,7 +356,7 @@ pub fn decision_json(g: &Graph, d: &M) -> Value {
     let stale = find_case(g, s(d, "case_id").unwrap_or("")).is_some_and(|c| {
         // Only the latest decision of a case can be stale; allocation and classification decisions
         // are fenced by their own validity, not by the case fingerprint.
-        matches!(s(d, "kind"), Some("pickup_resolution")) && s(d, "dependency_revision") != Some(case_rev(g, c).as_str())
+        matches!(s(d, "kind"), Some("pickup_resolution") | Some("tour_confirmation_resolution")) && s(d, "dependency_revision") != Some(case_rev(g, c).as_str())
     });
     let approved = match (s(d, "approved_date"), s(d, "approved_time"), s(d, "approved_timezone")) {
         (Some(a), Some(b), Some(c)) => json!({"date": a, "time": b, "timezone": c}),
@@ -364,6 +370,10 @@ pub fn decision_json(g: &Graph, d: &M) -> Value {
     let o = v.as_object_mut().unwrap();
     if s(d, "kind") == Some("duplicate_bundle_classification") {
         o.insert("membership".into(), json!({"counted": list(d, "counted"), "excluded": list(d, "excluded")}));
+    }
+    if s(d, "kind") == Some("tour_confirmation_resolution") {
+        let fields: Vec<Value> = list(d, "confirmed_fields").iter().map(|f| json!(f)).collect();
+        o.insert("confirmed_fields".into(), json!(fields));
     }
     if s(d, "kind") == Some("identity_mapping") {
         o.insert("line_id".into(), json!(s(d, "line_id")));

@@ -3,13 +3,14 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import type { ReviewDetail } from '../api/types';
 import {
-  AllocationForm, ClassifyForm, CitedDecision, DraftEditor, Excerpts, PickupForm,
+  AllocationForm, ClassifyForm, CitedDecision, DraftEditor, Excerpts, PickupForm, TourConfirmationForm,
 } from '../components/forms';
 import { ContextBar, ErrorNote, EvidenceList, Loading, Section, StatusPill } from '../components/ui';
 import { useLoad, useSnapshotParam } from '../lib/hooks';
 import { billSummary, decisionSummary, invoiceDifference } from '../lib/decisions';
 import { caseStateText, formatMoney, friendlyTime, humanize, isReadOnly } from '../lib/format';
 import { ClaimCard } from './OrderDetail';
+import { ClientCallPanel } from '../components/ClientCall';
 import { Provenance } from '../components/Provenance';
 import { traceFieldsFromClaims } from '../lib/provenance';
 
@@ -55,6 +56,9 @@ function DecisionArea({ data, readOnly, reload }: { data: ReviewDetail; readOnly
           ) : null}
           {c.kind === 'pickup' ? (
             <PickupForm caseId={c.id} claims={data.claims} {...common} />
+          ) : null}
+          {c.kind === 'tour_confirmation' ? (
+            <TourConfirmationForm caseId={c.id} fields={data.conflicted_fields ?? [...new Set(data.claims.map((cl) => cl.field))]} claims={data.claims} {...common} />
           ) : null}
           {c.kind === 'unit_meaning' ? (
             <CitedDecision caseId={c.id} kind="unit_meaning_case" evidenceOptions={evOptions} evidence={data.evidence} {...common} submitLabel="Resolve this case" intro="This corrects the case only. A reusable rule is proposed separately under Company memory." />
@@ -165,6 +169,9 @@ export function CaseDetail() {
             </div>
             <div>
               <Section title="Review and decide">
+                {c.kind === 'pickup' && c.state === 'open' && c.booking_ref && !readOnly ? (
+                  <ClientCallPanel bookingRef={c.booking_ref} onImported={reload} />
+                ) : null}
                 {data.draft ? (
                   <DraftEditor key={`${data.draft.version}-${data.draft.status}`} caseId={c.id} draft={data.draft} readOnly={readOnly} dependencyRevision={c.dependency_revision} onReload={reload} />
                 ) : null}

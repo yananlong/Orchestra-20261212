@@ -107,7 +107,7 @@ async fn client_call_on_4471_shows_on_the_order_and_the_case() {
         12/12/2026, 19:00 - YANAN: Half past nine in the morning, two adults and one child.\n\
         12/12/2026, 19:00 - AGENT: So 9:30 for three people. Is that right?\n\
         12/12/2026, 19:00 - YANAN: Yes, that's right.\n";
-    let r2 = post(api, "/api/admin/ingest", "c-call-2", json!({"batch": "tourism_transcript", "text": later, "speakers": {"AGENT": "agent", "YANAN": "customer"}})).await;
+    let r2 = post(api, "/api/admin/ingest", "c-call-2", json!({"batch": "tourism_transcript", "text": later, "booking_ref": "4471", "platform": "harbor", "speakers": {"AGENT": "agent", "YANAN": "customer"}})).await;
     assert_eq!(r2.status, 200, "{}", r2.text);
     let case2 = api.get("/api/reviews/pickup-4471").await;
     let agreeing: Vec<&Value> = claims(&case2.body["claims"], "pickup").into_iter().filter(|c| c["agrees_with"].as_array().is_some_and(|a| !a.is_empty())).collect();

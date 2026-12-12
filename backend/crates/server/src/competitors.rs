@@ -317,10 +317,11 @@ fn reference_observation(ev: Option<&M>, health: (Option<Timestamp>, Vec<String>
 fn capture_ids(g: &Graph) -> std::collections::HashMap<String, (String, String)> {
     g.edges("OBSERVES")
         .into_iter()
-        .filter(|e| s(e, "src").is_some_and(|k| k.starts_with("evidence:")) && s(e, "dst").is_some_and(|k| k.starts_with("catalogue:")))
+        .filter(|e| s(e, "dst").is_some_and(|k| k.starts_with("catalogue:")))
         .filter_map(|e| {
-            let ev = g.get("Evidence", s(e, "src")?)?;
-            Some((s(e, "dst")?.to_owned(), (s(e, "src")?.to_owned(), s(ev, "capture_id").unwrap_or("").to_owned())))
+            let src = s(e, "src")?;
+            let ev = g.get("Evidence", src)?;
+            Some((s(e, "dst")?.to_owned(), (src.to_owned(), s(ev, "capture_id").unwrap_or("").to_owned())))
         })
         .collect()
 }
@@ -476,8 +477,12 @@ pub fn comparisons(st: &AppState, g: &Graph, now: Timestamp) -> (Vec<Value>, Vec
                 json!({ "kind": if exact { "exact" } else { "comparable" }, "basis": pool.first().map(|p| p.2.clone()), "candidates": pool.len(), "refused": refused }),
                 pool.first().map(|p| offer_view(p.0.m, 0, "", "", ids.get(crate::graph::key(p.0.m)))).unwrap_or(Value::Null),
             ),
-            Some((c, elig, verdict, actionable, reasons)) => {
+            Some((c, elig, verdict, actionable, mut reasons)) => {
                 let ours = our_cents.unwrap_or(0);
+                // A comparison that cannot be made always says why: our total may be unknown.
+                if our_cents.is_none() && !reasons.iter().any(|r| r == "our_price_unknown") {
+                    reasons.push("our_price_unknown".to_owned());
+                }
                 (
                     verdict.to_owned(),
                     if actionable { "actionable" } else { "non_actionable" }.to_owned(),

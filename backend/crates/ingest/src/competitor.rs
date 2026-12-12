@@ -360,6 +360,13 @@ pub fn product_key(mapping: &ProductMapping) -> String {
 }
 
 /// `date|time|amount|seats;...` for every priced slot of the offer.
+/// Every time slot the page lists, priced or not: `date|time|amount or empty|seats left or -`.
+fn time_slots(offer: &CatalogueOffer) -> Option<String> {
+    let rows: Vec<String> = offer.slots.iter().map(|slot| format!("{}|{}|{}|{}", slot.date, slot.time.clone().unwrap_or_default(), slot.amount.clone().unwrap_or_default(), slot.seats_left.map_or("-".to_owned(), |n| n.to_string()))).collect();
+    (!rows.is_empty()).then(|| rows.join(";"))
+}
+
+/// The priced slots only (what a comparison can use): `date|time|amount|seats left or -`.
 fn slot_prices(offer: &CatalogueOffer) -> Option<String> {
     let rows: Vec<String> = offer
         .slots
@@ -438,8 +445,11 @@ pub fn build_competitor_batch(
         let platform_key = format!("catalogue:{}", source.id);
         node("Platform", &platform_key, props(vec![("name", s(source.id.clone())), ("kind", s("public_external")), ("site_url", s(source.site_url.clone()))]), &mut nodes);
         for offer in &cap.offers {
-            offer_count += 1;
             let key = offer_key(&source.id, &offer.offer_ref);
+            // An offer already published is not counted as imported again by an unchanged re-pull.
+            if !ctx.known.contains(&NodeRef { label: "Offer".to_owned(), key: key.clone() }) {
+                offer_count += 1;
+            }
             node(
                 "Offer",
                 &key,
@@ -468,6 +478,7 @@ pub fn build_competitor_batch(
                     ("availability", offer.availability.clone().map(s).into()),
                     ("group_size_max", offer.group_size_max.map(Scalar::Int).into()),
                     ("service_dates", (!offer.slots.is_empty()).then(|| s(slot_dates(offer))).into()),
+                    ("time_slots", time_slots(offer).map(s).into()),
                     ("slot_prices", slot_prices(offer).map(s).into()),
                     ("acquired_lower", s(iso(offer.acquisition.lower))),
                     ("acquired_upper", s(iso(offer.acquisition.upper))),
@@ -623,9 +634,12 @@ mod tests {
         let cap = verify_capture(&source(CaptureMode::CatalogueFull), &captured(CaptureMode::CatalogueFull)).unwrap();
         assert_eq!(cap.rejected.iter().map(|r| r.reason.as_str()).collect::<Vec<_>>(), ["price_on_request"]);
         assert_eq!(cap.offers.len(), 2);
-        let b = build_competitor_batch(&[cap], &mappings(), "k-comp", &ctx()).unwrap();
+        let b = build_competitor_batch(&[cap.clone()], &mappings(), "k-comp", &ctx()).unwrap();
 
         assert_eq!(b.kind, BatchKind::CompetitorCatalogue);
+        let mut seen = ctx();
+        seen.known.insert(NodeRef { label: "Offer".into(), key: "catalogue:catalogue-a:S-001".into() });
+        assert_eq!(build_competitor_batch(&[cap.clone()], &mappings(), "k-comp", &seen).unwrap().counts.get("offers"), Some(&1), "an offer already published is not counted again");
         assert!(b.captured_at.is_none(), "a competitor capture is not a portal capture");
         assert_eq!(b.counts.get("offers"), Some(&2));
         assert_eq!(b.input_digest.len(), 64);
@@ -668,7 +682,7 @@ mod tests {
         assert_eq!(e.props.get("acquired_lower").and_then(str_of), Some("2026-12-12T11:04:00Z"));
         // Evidence observes each offer; each offer is listed on its platform and matches its group.
         let has = |rel: &str, src: (&str, &str), dst: (&str, &str)| b.edges.iter().any(|e| e.rel == rel && (e.src.label.as_str(), e.src.key.as_str()) == src && (e.dst.label.as_str(), e.dst.key.as_str()) == dst);
-        assert!(has("OBSERVES", ("Evidence", ev), ("Offer", "catalogue:catalogue-a:S-001")));
+        assert!(has("OBSERVES", ("Evidence", ev.as_str()), ("Offer", "catalogue:catalogue-a:S-001")));
         assert!(has("LISTED_ON", ("Offer", "catalogue:catalogue-a:S-001"), ("Platform", "catalogue:catalogue-a")));
         assert!(has("MATCHES", ("Offer", "catalogue:catalogue-a:S-001"), ("CanonicalProduct", "group:g-1")));
         let m = b.edges.iter().find(|e| e.rel == "MATCHES" && e.src.key == "tideline:T-01").unwrap();
@@ -691,6 +705,7 @@ mod tests {
         assert_eq!(o.props.get("inclusions"), None);
         assert_eq!(o.props.get("cancellation"), None);
         assert_eq!(o.props.get("slot_prices"), None, "a card lists slots without prices");
+        assert_eq!(o.props.get("time_slots").and_then(str_of), Some("2026-12-13|18:30||4"), "the card's time slot and seats left are published");
         assert_eq!(o.props.get("service_dates").and_then(str_of), Some("2026-12-13"));
     }
 

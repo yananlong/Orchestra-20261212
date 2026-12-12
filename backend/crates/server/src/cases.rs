@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::facts::*;
 use crate::graph::{Graph, M, i, key, list, s};
 use crate::rules;
+use crate::tourism;
 
 pub fn front_kind(k: &str) -> &'static str {
     match k {
@@ -31,6 +32,7 @@ pub fn case_state(g: &Graph, c: &M) -> &'static str {
     let affected = list(c, "affected_keys");
     let done = match s(c, "kind") {
         Some("pickup_conflict") => pickup_view(g, affected.first().map(String::as_str).unwrap_or("")).verified,
+        Some("tour_confirmation_conflict") => affected.first().is_some_and(|o| tourism::case_resolved(g, o)),
         Some("unit_mismatch") | Some("duplicate_classification") => !case_decisions(g, &case_id(c)).is_empty(),
         Some("identity_ambiguity") => {
             let allocs = approved_allocs(g);
@@ -151,6 +153,38 @@ pub fn case_summary(g: &Graph, c: &M) -> Value {
     })
 }
 
+/// Plain name of where a tourism booking claim comes from.
+fn tour_claim_label(c: &M) -> String {
+    if s(c, "asserted_by") == Some("reseller") {
+        return "Reseller booking page".to_owned();
+    }
+    if s(c, "origin") == Some(pecunia_ingest::call::ORIGIN) {
+        return "Client call".to_owned();
+    }
+    match s(c, "locator").and_then(|l| l.rsplit(':').next()) {
+        Some(line) => format!("Client WhatsApp chat, {line}"),
+        None => "Client WhatsApp chat".to_owned(),
+    }
+}
+
+/// A tourism booking claim as the operator reads it, with the tour's name beside its code.
+fn tour_claim_text(g: &Graph, c: &M, field: &str) -> String {
+    let v = s(c, "value").unwrap_or("");
+    match field {
+        "pickup" => pickup_text(s(c, "date").unwrap_or(""), s(c, "time").unwrap_or(""), s(c, "timezone").unwrap_or("")),
+        "party_size" => match v.parse::<i64>() {
+            Ok(1) => "1 person".to_owned(),
+            Ok(n) => format!("{n} people"),
+            Err(_) => v.to_owned(),
+        },
+        "product" => match g.get("TourProduct", &format!("{}:{v}", tourism::PLATFORM)).and_then(|p| s(p, "title")) {
+            Some(title) => format!("{title} ({v})"),
+            None => v.to_owned(),
+        },
+        _ => v.to_owned(),
+    }
+}
+
 fn claim_generic(g: &Graph, c: &M) -> Value {
     let ev = s(c, "evidence_id").unwrap_or("");
     json!({
@@ -193,6 +227,32 @@ pub fn case_detail(g: &Graph, c: &M) -> Value {
                     "stated_at": s(cl, "stated_at"), "note": s(cl, "marker").map(|m| format!("This value {m}.")), "marker": s(cl, "marker")}));
                 ev_ids.push(s(cl, "evidence_id").unwrap_or("").to_owned());
             }
+        }
+        "tour_confirmation_conflict" => {
+            let okey = affected.first().cloned().unwrap_or_default();
+            let decision = tourism::current_decision(g, &okey);
+            let fields = tourism::conflicted_fields(g, &okey);
+            for f in &fields {
+                let mut sides = tourism::claims_on(g, &okey, f);
+                // The reseller's own value first.
+                sides.sort_by_key(|c| s(c, "asserted_by") != Some("reseller"));
+                for cl in sides {
+                    let ev = s(cl, "evidence_id").unwrap_or("").to_owned();
+                    let value = tourism::claim_value(cl, f).to_string();
+                    let approved = decision.and_then(|d| tourism::confirmed_value(d, f)).is_some_and(|v| v.to_string() == value);
+                    let date = if f == "pickup" { json!(s(cl, "date")) } else { Value::Null };
+                    let time = if f == "pickup" { json!(s(cl, "time")) } else { Value::Null };
+                    let timezone = if f == "pickup" { json!(s(cl, "timezone")) } else { Value::Null };
+                    claims.push(json!({
+                        "claim_id": key(cl), "field": f, "value": tour_claim_text(g, cl, f), "date": date, "time": time, "timezone": timezone,
+                        "source_label": tour_claim_label(cl), "locator": s(cl, "locator"), "asserted_by": s(cl, "asserted_by"),
+                        "stated_at": s(cl, "stated_at"), "evidence_ids": [ev], "freshness": null, "evidence_known": g.get("Evidence", &ev).is_some(),
+                        "state": if approved { "approved" } else { "unconfirmed" },
+                    }));
+                    ev_ids.push(ev);
+                }
+            }
+            extra.insert("conflicted_fields".into(), json!(fields));
         }
         "invoice_mismatch" => {
             if let Some(inv) = affected.first().and_then(|k| g.get("Invoice", k)) {

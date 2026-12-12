@@ -3,9 +3,14 @@
 //! descriptions only (no real company, seller or person names).
 
 pub const PLATFORM: &str = "tideline";
-pub const CURRENCY: &str = "EUR";
-/// Visible source timestamp of every reseller page.
-pub const UPDATED_AT: &str = "2026-12-12T10:40:00Z";
+pub const CURRENCY: &str = "GBP";
+/// Visible source timestamp of every reseller page: the start of the current ten-minute window
+/// in UTC, so all pages of one read show the same time and the portal reads as recently updated.
+pub fn updated_at() -> String {
+    use chrono::TimeZone;
+    let seconds = chrono::Utc::now().timestamp().div_euclid(600) * 600;
+    chrono::Utc.timestamp_opt(seconds, 0).unwrap().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
 
 pub struct TourRow {
     pub product_id: &'static str,
@@ -38,7 +43,7 @@ pub struct TourBookingRow {
     pub pickup_point: Option<&'static str>,
     /// (date, time, IANA timezone)
     pub pickup: Option<(&'static str, &'static str, &'static str)>,
-    /// Total price as booked (EUR cents); unknown when not yet priced.
+    /// Total price as booked (GBP cents); unknown when not yet priced.
     pub price_cents: Option<i64>,
     /// "awaiting_confirmation" | "confirmed"
     pub booking_status: &'static str,

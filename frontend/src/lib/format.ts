@@ -119,6 +119,18 @@ export function friendlyTime(iso: string | null | undefined): string {
   return `${day}, ${hh}:${mm}`;
 }
 
+/** A time shown to the operator in Europe/London whatever the browser's zone, such as "18:20 on 12 Dec". */
+export function londonTime(iso: string | null | undefined): string {
+  if (!iso) return 'not yet';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'not yet';
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(d);
+  const t = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${t('hour')}:${t('minute')} on ${Number(t('day'))} ${t('month')}`;
+}
+
 /** A pickup or similar claim as a sentence fragment: "09:30 on 15 Dec 2026 (Europe/Paris)". */
 export function claimWhen(c: { date?: string | null; time?: string | null; timezone?: string | null; value?: string | null }): string {
   if (c.time && c.date) return `${c.time} on ${formatDay(c.date)}${c.timezone ? ` (${c.timezone})` : ''}`;

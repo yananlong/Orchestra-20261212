@@ -52,7 +52,13 @@ fn with_minutes(time: NaiveTime, m: u32, tail: &[String]) -> Option<NaiveTime> {
 /// The different clock times in the words: several are alternatives ("nine or nine thirty",
 /// "9:00 am and 9:30 am"), not a value.
 fn all_times(t: &[String]) -> Vec<NaiveTime> {
-    (0..t.len()).filter_map(|i| time_in_single(&t[i..], false)).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    (0..t.len())
+        // A time phrase starts at its first word: "half past nine" is not also "nine".
+        .filter(|&i| i == 0 || !["half", "quarter", "past", "to", "o'clock"].contains(&lower(&t[i - 1]).as_str()))
+        .filter_map(|i| time_in_single(&t[i..], false))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn time_in(t: &[String], cue: bool) -> Option<NaiveTime> {
@@ -284,7 +290,7 @@ fn place_from(t: &[String], start: usize) -> Option<String> {
         let w = lower(&t[i]);
         let raw = t[i].as_str();
         let stop = DAY_NAMES.contains(&w.as_str())
-            || ["tomorrow", "today", "on", "at", "from", "please", "then", "and", "that", "this", "is", "am", "pm", "half", "quarter", "noon", "in", "of", "for", "with", "right", "correct", "okay", "ok", "yes", "no"]
+            || ["tomorrow", "today", "on", "at", "from", "please", "then", "and", "that", "this", "is", "am", "pm", "half", "quarter", "noon", "in", "of", "for", "with", "right", "correct", "okay", "ok", "yes", "no", "thanks", "thank", "have", "goodbye", "bye"]
                 .contains(&w.as_str())
             || raw.chars().all(|c| c.is_ascii_digit())
             || starts_clock(t, i);
@@ -514,14 +520,14 @@ pub fn extract(lines: &[CallLine<'_>], cx: &CallContext<'_>) -> Vec<Vec<CallStat
                 }
                 // The marker only when the customer's value is not what the agent read back, or
                 // corrects a value the customer gave earlier.
-                let differs = rb.as_ref().is_some_and(|r| adds(r, f, &v)) && match f {
-                    "pickup" => (v.time.is_some() && rb.as_ref().unwrap().time.is_some()) || (v.date.is_some() && rb.as_ref().unwrap().date.is_some()),
-                    "product" | "party_size" | "pickup_location" => true,
-                    _ => false,
-                } || (correcting && adds(&stated, f, &v) && match f {
-                    "pickup" => (v.time.is_some() && stated.time.is_some()) || (v.date.is_some() && stated.date.is_some()),
-                    _ => true,
-                });
+                // The part of the field the customer gives, compared with the same part of another value.
+                let parts_differ = |o: &Values| match f {
+                    "product" => v.product.is_some() && o.product.is_some() && v.product != o.product,
+                    "party_size" => v.party.is_some() && o.party.is_some() && v.party != o.party,
+                    "pickup_location" => v.place.is_some() && o.place.is_some() && v.place != o.place,
+                    _ => (v.time.is_some() && o.time.is_some() && v.time != o.time) || (v.date.is_some() && o.date.is_some() && v.date != o.date),
+                };
+                let differs = rb.as_ref().is_some_and(parts_differ) || (correcting && parts_differ(&stated));
                 push(&mut stated, f, &v, differs.then_some(DIFFERS));
             }
             if !t.is_empty() {
@@ -653,5 +659,16 @@ mod tests {
         assert_eq!((both.iter().find(|x| x.field == "pickup").unwrap().time, both.iter().find(|x| x.field == "pickup_location").unwrap().value.as_str()), (Some(NaiveTime::from_hms_opt(9, 30, 0).unwrap()), "hotel entrance"));
         let s = run("12/12/2026, 18:08 - YANAN: meet at the station at 9");
         assert_eq!(s.iter().find(|x| x.field == "pickup_location").unwrap().value, "station");
+    }
+
+    /// The second 4471 call as transcribed: one unmarked 09:30 pickup claim (time only) and nothing
+    /// else, since the agent never asks where, which tour or for how many.
+    #[test]
+    fn the_recorded_4471_call() {
+        let s = run(include_str!("../fixtures/call_4471_confirmation.txt"));
+        let pickups: Vec<&CallStatement> = s.iter().filter(|x| x.field == "pickup").collect();
+        assert_eq!(pickups.len(), 1, "{s:?}");
+        assert_eq!((pickups[0].time, pickups[0].date, pickups[0].marker, pickups[0].missing.as_slice()), (Some(NaiveTime::from_hms_opt(9, 30, 0).unwrap()), None, None, ["date"].as_slice()));
+        assert_eq!(s.len(), 1, "{s:?}");
     }
 }

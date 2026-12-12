@@ -165,8 +165,8 @@ pub fn validate_api_page(path: &str, c: &PageCapture) -> Result<(), CaptureError
             if r.get("platform").and_then(Value::as_str) != Some("tideline") {
                 return Err(err("vocabulary", format!("platform for {} is not tideline", safe(rowref))));
             }
-            if r.get("currency").and_then(Value::as_str) != Some("EUR") {
-                return Err(err("currency", format!("currency for {} is not EUR", safe(rowref))));
+            if r.get("currency").and_then(Value::as_str) != Some(crate::portal::reseller_currency()) {
+                return Err(err("currency", format!("currency for {} is not {}", safe(rowref), crate::portal::reseller_currency())));
             }
             for k in ["travellers", "duration_hours"] {
                 if r.get(k).is_some_and(|v| !v.is_null() && !v.is_i64()) {

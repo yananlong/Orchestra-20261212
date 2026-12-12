@@ -130,8 +130,11 @@ chmod 700 "$RUN_DIR"
 CAT="$RUN_DIR/catalogue-site"
 cp -R "$ROOT/catalogue-site" "$CAT"
 COMP_CFG=""
-if [ -f "$CAT/competitor-sources.json" ]; then
-    sed "s#127[.]0[.]0[.]1:8000#127.0.0.1:$PORT#g; s#localhost:8000#127.0.0.1:$PORT#g" "$CAT/competitor-sources.json" > "$RUN_DIR/competitor-sources.json"
+# The reviewed sources file lives in backend/config/ (an older catalogue-site/ copy wins if present).
+COMP_SRC="$ROOT/backend/config/competitor-sources.json"
+[ -f "$CAT/competitor-sources.json" ] && COMP_SRC="$CAT/competitor-sources.json"
+if [ -f "$COMP_SRC" ]; then
+    sed "s#127[.]0[.]0[.]1:8000#127.0.0.1:$PORT#g; s#localhost:8000#127.0.0.1:$PORT#g" "$COMP_SRC" > "$RUN_DIR/competitor-sources.json"
     COMP_CFG="$RUN_DIR/competitor-sources.json"
 fi
 HDR="$RUN_DIR/.operator-header"
@@ -190,7 +193,7 @@ sys.exit(0 if any(x.get("agent")=="competitor_catalogue" and x.get("status") in 
 if [ "$MODE" = firecrawl ]; then
     echo "mode firecrawl: NOT seeding the competitor catalogue (that could spend credits). See demo/DEMO.md."
 elif [ -z "$COMP_CFG" ]; then
-    echo "note: no catalogue-site/competitor-sources.json, so the competitor comparison is not seeded (the rest of the demo is unaffected)" >&2
+    echo "note: no competitor-sources.json (backend/config/ or catalogue-site/), so the competitor comparison is not seeded (the rest of the demo is unaffected)" >&2
 else
     seeded=0
     for _ in $(seq 1 20); do has_competitor_run && { seeded=1; break; }; sleep 1; done

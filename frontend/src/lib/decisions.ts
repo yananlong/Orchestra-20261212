@@ -1,5 +1,6 @@
 import type { Classification, ClassificationItem, ReviewCaseSummary } from '../api/types';
 import { caseLabel, claimWhen, formatMoney, humanize, sortByStake } from './format';
+import { fieldTitle, valueText } from './provenance';
 
 // ---------------------------------------------------------------- unit meaning
 export type UnitMeaning = 'vehicle' | 'traveler' | 'unsure';
@@ -245,6 +246,7 @@ export function invoiceDifference(
 
 type SummaryDecision = {
   kind: string; approved_value?: { date?: string | null; time?: string | null; timezone?: string | null } | null;
+  confirmations?: Record<string, unknown>;
   rationale?: string; line_id?: string | null; resolved_order_id?: string | null;
   allocations?: { line_id: string; order_id: string; amount_cents: number }[];
 };
@@ -253,6 +255,10 @@ export function decisionSummary(d: SummaryDecision, items?: ClassificationItem[]
   switch (d.kind) {
     case 'pickup_resolution':
       return d.approved_value ? `Pickup confirmed as ${claimWhen(d.approved_value)}.` : 'The pickup time was confirmed.';
+    case 'tour_confirmation_resolution': {
+      const lines = Object.entries(d.confirmations ?? {}).map(([field, v]) => `${fieldTitle(field)} confirmed as ${valueText(v)}.`);
+      return lines.length ? lines.join(' ') : 'The booking details were confirmed.';
+    }
     case 'unit_meaning_case': {
       const m = /means one (vehicle|traveler)/i.exec(d.rationale ?? '');
       return m ? `One unit on the supplier's invoice means one ${m[1].toLowerCase()}.` : "What one unit means on the supplier's invoice was decided for this case.";

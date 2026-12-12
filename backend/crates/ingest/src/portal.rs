@@ -4,6 +4,11 @@
 use crate::fixtures::portal_source as src;
 use crate::fixtures::reseller_source as res;
 
+/// Currency of the reseller platform's pages, for the capture validator.
+pub fn reseller_currency() -> &'static str {
+    res::CURRENCY
+}
+
 pub use pecunia_core::domain::RESELLER_PATHS;
 
 pub const PATHS: [&str; 3] = ["/merchant/orders", "/merchant/bookings", "/merchant/settlements"];
@@ -99,10 +104,10 @@ fn reseller_page(label: &str, title: &str, body: &str) -> String {
         "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<title>Tideline reseller portal - {t}</title></head><body>\n\n\
 <h1 data-page=\"{l}\">{t}</h1>\n\n\
 <p>Synthetic tourism reseller portal (fixture data). Source updated: <time id=\"source-updated\" datetime=\"{u}\">{u}</time></p>\n\n\
-<p>Platform: {p}. Amounts in EUR. Times are local to the stated timezone.</p>\n{b}</body></html>\n",
+<p>Platform: {p}. Amounts in GBP. Times are local to the stated timezone.</p>\n{b}</body></html>\n",
         t = esc(title),
         l = esc(label),
-        u = esc(res::UPDATED_AT),
+        u = esc(&res::updated_at()),
         p = esc(res::PLATFORM),
         b = body
     )
@@ -115,7 +120,7 @@ fn render_tours() -> String {
         ("title", "Title"),
         ("duration_hours", "Duration (hours)"),
         ("default_pickup_point", "Default pickup point"),
-        ("price_cents", "Price (EUR)"),
+        ("price_cents", "Price (GBP)"),
         ("price_basis", "Price basis"),
         ("currency", "Currency"),
         ("updated_at", "Updated"),
@@ -134,7 +139,7 @@ fn render_tours() -> String {
                     ("price_cents", money(t.price_cents)),
                     ("price_basis", t.price_basis.to_owned()),
                     ("currency", res::CURRENCY.to_owned()),
-                    ("updated_at", res::UPDATED_AT.to_owned()),
+                    ("updated_at", res::updated_at()),
                 ],
             )
         })
@@ -154,7 +159,7 @@ fn render_tour_bookings() -> String {
         ("pickup_date", "Pickup date"),
         ("pickup_time", "Pickup time"),
         ("pickup_timezone", "Pickup timezone"),
-        ("price_cents", "Price (EUR)"),
+        ("price_cents", "Price (GBP)"),
         ("currency", "Currency"),
         ("updated_at", "Updated"),
     ];
@@ -176,7 +181,7 @@ fn render_tour_bookings() -> String {
                     ("pickup_timezone", opt(b.pickup.map(|p| p.2))),
                     ("price_cents", opt_money(b.price_cents)),
                     ("currency", res::CURRENCY.to_owned()),
-                    ("updated_at", res::UPDATED_AT.to_owned()),
+                    ("updated_at", res::updated_at()),
                 ],
             )
         })
@@ -420,7 +425,7 @@ pub fn platform_rows(path: &str) -> Option<PlatformRows> {
                 .map(|t| {
                     rec(json!({"platform": res::PLATFORM, "product_id": t.product_id, "title": t.title, "duration_hours": t.duration_hours,
                         "default_pickup_point": t.default_pickup_point, "price_cents": t.price_cents, "price_basis": t.price_basis,
-                        "currency": res::CURRENCY, "updated_at": res::UPDATED_AT}))
+                        "currency": res::CURRENCY, "updated_at": res::updated_at()}))
                 })
                 .collect(),
             vec![],
@@ -432,7 +437,7 @@ pub fn platform_rows(path: &str) -> Option<PlatformRows> {
                     rec(json!({"platform": res::PLATFORM, "booking_ref": b.booking_ref, "customer_ref": b.customer_ref, "booking_status": b.booking_status,
                         "product_id": b.product_id, "travellers": b.travellers, "pickup_point": b.pickup_point,
                         "pickup_date": b.pickup.map(|p| p.0), "pickup_time": b.pickup.map(|p| p.1), "pickup_timezone": b.pickup.map(|p| p.2),
-                        "price_cents": b.price_cents, "currency": res::CURRENCY, "updated_at": res::UPDATED_AT}))
+                        "price_cents": b.price_cents, "currency": res::CURRENCY, "updated_at": res::updated_at()}))
                 })
                 .collect(),
             vec![],

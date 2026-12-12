@@ -17,7 +17,10 @@ function FieldCell({ f, b }: { f: TourField | undefined; b: TourBooking }) {
   return (
     <td data-label={COLUMNS.find((c) => c[0] === f.field)?.[1]}>
       <StatusPill text={fieldStateText(f.state)} tone={fieldStateTone(f.state)} />
-      <div>{f.state === 'conflicted' ? <>Reseller page says {valueText(f.portal_value ?? f.value)}</> : shown}</div>
+      <div>
+        {f.state === 'conflicted' ? <>Reseller page says {valueText(f.portal_value ?? f.value)}</> : shown}
+        {f.state === 'confirmed' && f.confirmed_by === 'operator' ? <span className="muted small"> Confirmed by your decision.</span> : null}
+      </div>
     </td>
   );
 }

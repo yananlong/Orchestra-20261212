@@ -21,6 +21,42 @@
       "product_id": "T-05",
       "similarity_group": "g-021",
       "kind": "comparable"
+    },
+    {
+      "platform": "tideline",
+      "product_id": "T-02",
+      "similarity_group": "g-029",
+      "kind": "comparable"
+    },
+    {
+      "platform": "tideline",
+      "product_id": "T-03",
+      "similarity_group": "g-048",
+      "kind": "comparable"
+    },
+    {
+      "platform": "tideline",
+      "product_id": "T-04",
+      "similarity_group": "g-016",
+      "kind": "comparable"
+    },
+    {
+      "platform": "tideline",
+      "product_id": "T-06",
+      "similarity_group": "g-033",
+      "kind": "comparable"
+    },
+    {
+      "platform": "tideline",
+      "product_id": "T-07",
+      "similarity_group": "g-005",
+      "kind": "comparable"
+    },
+    {
+      "platform": "tideline",
+      "product_id": "T-08",
+      "similarity_group": "g-072",
+      "kind": "comparable"
     }
   ]
 }

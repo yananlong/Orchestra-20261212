@@ -30,6 +30,11 @@ cd ../frontend && npm ci && npm run build   # frontend/dist
 | `PECUNIA_FRONTEND_DIST` | built dashboard | `frontend/dist` if present |
 | `PECUNIA_GATEWAY_URL` + `PECUNIA_GATEWAY_TOKEN` | use an already running gateway | unset: the server starts one in `<data>/graph` |
 | `PECUNIA_EVAL_DATE` | date for settlement due states | `2026-12-12` |
+| `POLYAI_API_KEY` | call-model key, read once at start and handed only to the call bridge child; without it the "Call the client" button answers that calling is not set up | none |
+| `PECUNIA_CALL_BRIDGE` | call bridge binary (built from `meowcaller/examples/cli/agent.go`) | none |
+| `PECUNIA_CALL_BRIDGE_DIR` | working directory the bridge runs in | none |
+| `PECUNIA_CALL_RECORD_DIR` | where recordings, `bridge.log` and transcripts of each call are written (one `call-<id>` directory per call) | `<PECUNIA_DATA_DIR>/calls` |
+| `PECUNIA_CALL_CLIENT_PHONES` | `booking-ref:+15551234567,...`, the client number the operator's "Call the client to confirm" button dials per booking | none (button answers there is no number on file) |
 
 ```sh
 export PECUNIA_OPERATOR_KEY=demo-operator PECUNIA_VOICE_KEY=demo-voice PECUNIA_TOKEN_SECRET=demo-secret
@@ -56,7 +61,7 @@ Browse to `http://127.0.0.1:8000/`, sign in with `PECUNIA_OPERATOR_KEY`. The syn
 
 ### Demo scripts (`demo/`)
 
-`demo/reset.sh` starts a clean demo on a fresh data directory (default port 8000; it refuses if something already listens there, so use `--port 8123` next to a running server, and it never stops processes it did not start). It builds if needed, starts the server in `platform_api` mode with a 30 s agent interval, waits for `/health`, ingests the baseline and `reseller_tourism`, lets the free simulated competitor baseline seed, and prints the URLs. `--dry-run` changes nothing; `--stop --port N` stops only the server it started. `demo/advance.sh` applies the next scripted drift on the platform API (`POST /platform-api/v1/_demo/advance`, operator key; ticks 1 to 3, `_demo/reset` rewinds) and regenerates the run's private copy of the competitor catalogue. `demo/refresh.sh` re-pulls the competitor listings (free when simulated). The talk track and pre-flight checklist are in `demo/DEMO.md`.
+`demo/reset.sh` starts a clean demo on a fresh data directory (default port 8000; it refuses if something already listens there, so use `--port 8123` next to a running server, and it never stops processes it did not start). It builds if needed, starts the server in `platform_api` mode with a 30 s agent interval, waits for `/health`, ingests the baseline and `reseller_tourism`, lets the free simulated competitor baseline seed, and prints the URLs. `--dry-run` changes nothing; `--stop --port N` stops only the server it started. `demo/advance.sh` applies the next scripted drift on the platform API (`POST /platform-api/v1/_demo/advance`, operator key; ticks 1 to 3, `_demo/reset` rewinds) and regenerates the run's private copy of the competitor catalogue. `demo/refresh.sh` re-pulls the competitor listings (free when simulated). `demo/refresh-prices.sh` brings the "Competitor prices" comparison back to acted-on results right before a recording: it regenerates the catalogue until nearly every tour page is current, re-reads the reseller bookings and reads the whole catalogue locally (`live: false`, no credits for that step; the reseller re-read is a live capture of two pages on a firecrawl-mode server). The talk track and pre-flight checklist are in `demo/DEMO.md`.
 
 ### Pull agents and the sources overview
 

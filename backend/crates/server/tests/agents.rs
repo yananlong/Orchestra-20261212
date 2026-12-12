@@ -294,35 +294,37 @@ async fn sources_overview_counts() {
 // ---------------------------------------------------------------- competitor catalogue agent, configured
 
 /// A competitor catalogue serving one mutable data document.
-async fn catalogue(doc: Arc<Mutex<Value>>) -> String {
-    use axum::{Router, routing::get};
-    let app = Router::new().route("/data/catalogue.json", get(move || {
+/// A competitor catalogue of static HTML pages (the generated site's shape): an index with two
+/// cards whose price and seats can change between runs.
+async fn catalogue(doc: Arc<Mutex<String>>) -> String {
+    let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
         let doc = doc.clone();
-        async move { ([("content-type", "application/json")], doc.lock().unwrap().to_string()) }
-    }));
+        async move {
+            use axum::response::IntoResponse;
+            match uri.path() {
+                "/catalogue/" => ([(("content-type", "text/html"))], doc.lock().unwrap().clone()).into_response(),
+                _ => axum::http::StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    });
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
     format!("http://{addr}")
 }
 
-fn tour(id: &str, title: &str, price: f64, seats: u64) -> Value {
-    json!({
-        "tour_id": id, "title": title, "operator_or_seller": "Lantern Walks London", "category": "Christmas & seasonal",
-        "similarity_group": "g-lights", "price_amount": price, "price_text": format!("EUR {price:.2}"), "currency": "EUR", "price_basis": "per_person",
-        "url": format!("https://lantern-walks-london.example.test/london/{id}"), "scraped_at": "2026-12-12T10:45:00Z", "duration_hours": 2, "duration_text": "2 hours",
-        "meeting_or_pickup_text": "Charing Cross Station entrance", "inclusions": ["Guide"], "cancellation_text": "Free cancellation up to 24 hours before the start.",
-        "slots": [{ "date": "2026-12-13", "time": "18:30", "seats_left": seats, "price_amount": price }],
-    })
+fn card(id: &str, title: &str, price: f64, seats: u64) -> String {
+    format!(
+        "<article class=\"card\"><h3><a href=\"tours/{id}.html\">{title}</a></h3><p class=\"price\">€{price:.2} per person</p><p><span class=\"label\">Operator:</span> Lantern Walks London · <span class=\"label\">Category:</span> Christmas lights · <span class=\"label\">Duration:</span> 2 hr</p><p><span class=\"label\">Meeting point:</span> Charing Cross Station entrance</p><p><span class=\"label\">Time slots:</span> 2026-12-13 18:30: {seats} seats left</p><p class=\"muted\">Tour id {id} · last updated 2026-12-12T10:45:00Z</p></article>"
+    )
 }
 
-fn catalogue_doc(a: (f64, u64), b: (f64, u64)) -> Value {
-    json!({
-        "weekend": { "first_date": "2026-12-13", "last_date": "2026-12-14", "timezone": "Europe/London" },
-        "currency": "EUR", "updated_at": "2026-12-12T10:45:00Z",
-        "pricing": { "mandatory_fees_included": true, "taxes_included": true },
-        "tours": [tour("S-001", "Christmas Lights Evening Walking Tour", a.0, a.1), tour("S-002", "Christmas Lights Late Walking Tour", b.0, b.1)],
-    })
+fn catalogue_doc(a: (f64, u64), b: (f64, u64)) -> String {
+    format!(
+        "<html><body><main>{}{}</main><footer class=\"site-footer\"><p class=\"muted\">Catalogue last updated 2026-12-12T10:45:00Z.</p></footer></body></html>",
+        card("S-001", "Christmas Lights Evening Walking Tour", a.0, a.1),
+        card("S-002", "Christmas Lights Late Walking Tour", b.0, b.1)
+    )
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -332,7 +334,7 @@ async fn competitor_agent_seed_baseline_and_listing_refresh_changes() {
     let doc = Arc::new(Mutex::new(catalogue_doc((21.5, 5), (30.0, 8))));
     let base = catalogue(doc.clone()).await;
     let config = dir.path().join("competitor-sources.json");
-    std::fs::write(&config, json!({"sources": [{"id": "london-catalogue", "data_url": format!("{base}/data/catalogue.json"), "offer_host_suffixes": ["example.test"], "max_offers": 500}]}).to_string()).unwrap();
+    std::fs::write(&config, json!({"sources": [{"id": "london-catalogue", "site_url": format!("{base}/catalogue/"), "mode": "catalogue_listing", "displayed_price_is_final": true, "max_offers": 500}]}).to_string()).unwrap();
     let clock = Arc::new(FrozenClock::at(at("2026-12-12T10:50:00Z")));
     let path = config.clone();
     let srv = start_with(gw.client(), dir.path(), clock.clone(), |s| s.competitor_config = Some(path)).await;

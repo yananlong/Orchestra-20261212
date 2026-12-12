@@ -132,7 +132,7 @@ export function CompetitorsPage() {
                             ) : <span className="muted">No offer to show</span>}
                           </td>
                           <td>{o ? <>{priceText(o.all_in_cents, o.currency)}<div className="muted">{o.raw_price_text} · {o.priced_from === 'listing_price' ? 'listed price' : o.priced_from.replace('slot:', 'time slot ')} · fees and taxes {o.fees_taxes === 'included' ? 'included' : o.fees_taxes === 'excluded' ? 'not stated as included' : 'not stated'}</div></> : '—'}</td>
-                          <td>{r.price_difference_cents === null ? <span className="muted">Not worked out</span> : <strong className={r.price_difference_cents < 0 ? 'undercut' : ''}>{r.price_difference_cents === 0 ? '€0.00' : formatSigned(r.price_difference_cents)}{r.price_difference_cents < 0 ? ' (they are cheaper)' : ' (we are cheaper or equal)'}</strong>}</td>
+                          <td>{r.price_difference_cents === null ? <span className="muted">Not worked out</span> : <strong className={r.price_difference_cents < 0 ? 'undercut' : ''}>{r.price_difference_cents === 0 ? moneyText(0, o?.currency) : formatSigned(r.price_difference_cents)}{r.price_difference_cents < 0 ? ' (they are cheaper)' : ' (we are cheaper or equal)'}</strong>}</td>
                           <td><StatusPill text={verdictText(r)} tone={verdictTone(r)} /></td>
                         </tr>
                         {r.status !== 'actionable' || o ? (

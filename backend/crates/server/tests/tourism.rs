@@ -131,8 +131,71 @@ async fn reseller_tourism_ingest_and_read_route() {
     let case = api.get("/api/reviews/tour-BK-7001").await;
     assert_eq!(case.status, 200);
     assert_eq!(case.body["case"]["booking_ref"], "BK-7001");
-    assert_eq!(case.body["claims"].as_array().unwrap().len(), 1);
+    // Both sides of the conflicted field: the reseller's page and the client's chat.
+    assert_eq!(case.body["conflicted_fields"], json!(["pickup"]));
+    let sides: Vec<Value> = case.body["claims"].as_array().unwrap().clone();
+    assert_eq!(sides.iter().map(|c| c["source_label"].as_str().unwrap().to_owned()).collect::<Vec<_>>(), ["Reseller booking page", "Client WhatsApp chat, line 4"]);
+    assert_eq!(sides[0]["value"], "2026-12-13 18:30 Europe/London");
+    assert_eq!((sides[1]["time"].as_str().unwrap(), sides[1]["asserted_by"].as_str().unwrap(), sides[1]["state"].as_str().unwrap()), ("19:00", "C4", "unconfirmed"));
     assert!(!case.body["evidence"].as_array().unwrap().is_empty());
+
+    // --- Operator decision: the reviewer confirms one value for the conflicted field.
+    let rev = case.body["case"]["dependency_revision"].as_str().unwrap().to_owned();
+    let evs: Vec<String> = sides.iter().map(|c| c["evidence_ids"][0].as_str().unwrap().to_owned()).collect();
+    let client_pickup = sides[1]["claim_id"].as_str().unwrap();
+    let decide = |confirmations: Value, evidence: Value| {
+        json!({"kind": "tour_confirmation_resolution", "confirmations": confirmations, "evidence_ids": evidence, "rationale": "Called the client: 19:00 is the time to collect them.", "dependency_revision": rev})
+    };
+    let choose = json!([{"choice": "claim", "field": "pickup", "claim_id": client_pickup}]);
+    // Both sides must be cited.
+    let partial = api.post("/api/reviews/tour-BK-7001/decision", "t-dec-partial", decide(choose.clone(), json!([evs[0]]))).await;
+    assert_eq!(partial.status, 400, "{}", partial.text);
+    // The decision's kind must match the case's.
+    let other_kind = json!({"kind": "pickup_resolution", "approved_value": {"date": "2026-12-13", "time": "19:00", "timezone": "Europe/London"}, "evidence_ids": evs, "rationale": "x", "dependency_revision": rev});
+    assert_eq!(api.post("/api/reviews/tour-BK-7001/decision", "t-dec-kind", other_kind).await.status, 400);
+    // A claim of another field, or a typed time for a field that is not the pickup, is refused.
+    let wrong_field = json!([{"choice": "claim", "field": "party_size", "claim_id": client_pickup}]);
+    assert_eq!(api.post("/api/reviews/tour-BK-7001/decision", "t-dec-field", decide(wrong_field, json!(evs))).await.status, 400);
+    let wrong_time = json!([{"choice": "other_time", "field": "pickup_location", "date": "2026-12-13", "time": "19:00", "timezone": "Europe/London"}]);
+    assert_eq!(api.post("/api/reviews/tour-BK-7001/decision", "t-dec-time", decide(wrong_time, json!(evs))).await.status, 400);
+    // A caller without the operator key cannot decide.
+    let no_op = api.send("POST", "/api/reviews/tour-BK-7001/decision", Some(VOICE), Some("t-dec-voice"), Some(decide(choose.clone(), json!(evs))), false).await;
+    assert_eq!(no_op.status, 403);
+    let dec = api.post("/api/reviews/tour-BK-7001/decision", "t-dec", decide(choose, json!(evs))).await;
+    assert_eq!(dec.status, 200, "{}", dec.text);
+    assert_eq!(dec.body["kind"], "tour_confirmation_resolution");
+    assert_eq!(dec.body["confirmed_fields"], json!(["pickup"]));
+    assert_eq!(dec.body["stale"], false);
+    let replay = api.post("/api/reviews/tour-BK-7001/decision", "t-dec", decide(json!([{"choice": "claim", "field": "pickup", "claim_id": client_pickup}]), json!(evs))).await;
+    assert_eq!((replay.status, replay.body["decision_id"].clone()), (200, dec.body["decision_id"].clone()));
+    // A second decision on the same claims is stale: the conflict is settled until the claims change.
+    let again_dec = api.post("/api/reviews/tour-BK-7001/decision", "t-dec-2", decide(json!([{"choice": "claim", "field": "pickup", "claim_id": sides[0]["claim_id"]}]), json!(evs))).await;
+    assert_eq!(again_dec.status, 409, "{}", again_dec.text);
+    // The decision is a TuringDB node that decides the booking.
+    let g = srv.state.graph(None).await.unwrap().unwrap().0;
+    let did = dec.body["decision_id"].as_str().unwrap();
+    let d = g.get("Decision", did).expect("decision node");
+    assert_eq!((d["order_key"].as_str().unwrap(), d["confirmed_fields"].as_str().unwrap()), ("tideline:BK-7001", "pickup"));
+    assert_eq!(serde_json::from_str::<Value>(d["confirmed_pickup"].as_str().unwrap()).unwrap(), json!({"date": "2026-12-13", "time": "19:00", "timezone": "Europe/London"}));
+    let decides = srv.state.ledger.edges("DECIDES", None).await.unwrap();
+    let mut targets: Vec<String> = decides.iter().filter(|e| e["src"] == did).map(|e| e["dst"].as_str().unwrap().to_owned()).collect();
+    targets.sort();
+    assert_eq!(targets, ["case:tour-BK-7001", "tideline:BK-7001"]);
+    assert_eq!(srv.state.ledger.edges("CITES", None).await.unwrap().iter().filter(|e| e["src"] == did).count(), 2);
+    // The booking shows the confirmed value from the decision, and nothing is left to review.
+    let decided = api.get("/api/tourism/bookings").await;
+    let k = decided.body["bookings"].as_array().unwrap().iter().find(|b| b["booking_ref"] == "BK-7001").unwrap();
+    let p = field(k, "pickup");
+    assert_eq!(p["state"], "confirmed");
+    assert_eq!(p["confirmed_value"], json!({"date": "2026-12-13", "time": "19:00", "timezone": "Europe/London"}));
+    assert_eq!((p["confirmed_by"].as_str().unwrap(), p["decision_id"].as_str().unwrap()), ("operator", did));
+    assert_eq!(k["status"], "confirmed");
+    assert_eq!(field(k, "pickup_location")["confirmed_by"].as_str().unwrap(), "customer");
+    let decided_case = api.get("/api/reviews/tour-BK-7001").await;
+    assert_eq!((decided_case.body["case"]["state"].as_str().unwrap(), decided_case.body["decision"]["stale"].as_bool().unwrap()), ("resolved", false));
+    assert_eq!(decided_case.body["claims"].as_array().unwrap().iter().map(|c| c["state"].as_str().unwrap()).collect::<Vec<_>>(), ["unconfirmed", "approved"]);
+    let queue = api.get("/api/reviews").await;
+    assert!(queue.body["cases"].as_array().unwrap().iter().any(|c| c["id"] == "tour-BK-7001" && c["state"] == "resolved"), "{}", queue.body["cases"]);
 
     // The static tours front end is served under /catalogue/ (plain files, no build step).
     let site = api.send("GET", "/catalogue/", None, None, None, false).await;
@@ -194,6 +257,24 @@ async fn reseller_tourism_ingest_and_read_route() {
     assert_eq!(by_caller["asserted_by"], "spk-2", "a name never reaches the graph");
     assert_eq!(k["message_ids"].as_array().unwrap().len(), 8);
     assert!(!after.text.contains("Yanan") && !after.text.contains("Good morning"));
+    // The new claim postdates the decision, so the decision no longer settles the field: the booking
+    // needs review again and the earlier decision is marked stale, not applied.
+    assert_eq!(k["status"], "needs_review");
+    assert!(p["confirmed_value"].is_null() && p["decision_id"].is_null());
+    let reopened = api.get("/api/reviews/tour-BK-7001").await;
+    assert_eq!((reopened.body["case"]["state"].as_str().unwrap(), reopened.body["decision"]["stale"].as_bool().unwrap()), ("open", true));
+    assert_eq!(api.post("/api/reviews/tour-BK-7001/decision", "t-dec-old", decide(json!([{"choice": "claim", "field": "pickup", "claim_id": client_pickup}]), json!(evs))).await.status, 409, "the old revision is spent");
+    // The reviewer decides again, this time entering the time agreed on the call.
+    let rev2 = reopened.body["case"]["dependency_revision"].as_str().unwrap().to_owned();
+    let evs2: Vec<String> = p["claims"].as_array().unwrap().iter().map(|c| c["evidence_ids"][0].as_str().unwrap().to_owned()).collect();
+    assert_eq!(evs2.len(), 3);
+    let second = api.post("/api/reviews/tour-BK-7001/decision", "t-dec-3", json!({"kind": "tour_confirmation_resolution", "confirmations": [{"choice": "other_time", "field": "pickup", "date": "2026-12-13", "time": "18:30", "timezone": "Europe/London"}], "evidence_ids": evs2, "rationale": "The client confirmed 18:30 on the call.", "dependency_revision": rev2})).await;
+    assert_eq!(second.status, 200, "{}", second.text);
+    assert_eq!(second.body["version"], 2);
+    let redecided = api.get("/api/tourism/bookings").await;
+    let k = redecided.body["bookings"].as_array().unwrap().iter().find(|b| b["booking_ref"] == "BK-7001").unwrap();
+    let p = field(k, "pickup");
+    assert_eq!((p["state"].as_str().unwrap(), p["confirmed_value"]["time"].as_str().unwrap(), k["status"].as_str().unwrap()), ("confirmed", "18:30", "confirmed"));
 
     // A second call moves BK-7003's pickup: a new claim that conflicts with the reseller's page
     // value, so a review case opens for it.
@@ -209,6 +290,18 @@ async fn reseller_tourism_ingest_and_read_route() {
     // The case is in the review queue beside the fixture's.
     let reviews = api.get("/api/reviews").await;
     assert!(reviews.body["cases"].as_array().unwrap().iter().any(|c| c["id"] == "tour-BK-7003"));
+
+    // BK-7002's conflict is the pickup place: choosing the client's value confirms the booking.
+    let c2 = api.get("/api/reviews/tour-BK-7002").await;
+    assert_eq!(c2.body["conflicted_fields"], json!(["pickup_location"]));
+    let place: Vec<Value> = c2.body["claims"].as_array().unwrap().clone();
+    let client_place = place.iter().find(|c| c["asserted_by"] != "reseller").unwrap();
+    let evs3: Vec<String> = place.iter().map(|c| c["evidence_ids"][0].as_str().unwrap().to_owned()).collect();
+    let d2 = api.post("/api/reviews/tour-BK-7002/decision", "t-dec-7002", json!({"kind": "tour_confirmation_resolution", "confirmations": [{"choice": "claim", "field": "pickup_location", "claim_id": client_place["claim_id"]}], "evidence_ids": evs3, "rationale": "The client asked to meet at the hotel entrance.", "dependency_revision": c2.body["case"]["dependency_revision"]})).await;
+    assert_eq!(d2.status, 200, "{}", d2.text);
+    let last = api.get("/api/tourism/bookings").await;
+    let k2 = last.body["bookings"].as_array().unwrap().iter().find(|b| b["booking_ref"] == "BK-7002").unwrap();
+    assert_eq!((field(k2, "pickup_location")["state"].as_str().unwrap(), field(k2, "pickup_location")["confirmed_value"].as_str().unwrap(), k2["status"].as_str().unwrap()), ("confirmed", client_place["value"].as_str().unwrap(), "confirmed"));
 
     // A historical snapshot (before the tourism batch) has no tourism bookings.
     let before = api.get(&format!("/api/tourism/bookings?snapshot={}", base.body["snapshot"].as_str().unwrap())).await;

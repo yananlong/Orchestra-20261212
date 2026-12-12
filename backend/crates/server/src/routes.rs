@@ -38,6 +38,8 @@ pub fn build_app(st: AppState) -> Router {
         .route("/api/memory/proposals/{id}/approve", post(proposal_approve))
         .route("/api/orders", get(orders_list))
         .route("/api/orders/{id}", get(order_detail))
+        .route("/api/bookings/{booking_ref}/call", post(crate::calls::start_call).get(crate::calls::call_state))
+        .route("/api/bookings/{booking_ref}/call/import", post(crate::calls::retry_import))
         .route("/api/competitors", get(competitors))
         .route("/api/operator/events", get(events))
         .route("/api/voice/booking", post(voice::booking))
@@ -54,7 +56,7 @@ pub fn build_app(st: AppState) -> Router {
         .route("/api/{*rest}", any(api_not_found));
     // Operator writes that carry transcript text may be larger than application bodies.
     let ingest_route = Router::new().route("/api/admin/ingest", post(ingest)).layer(axum::extract::DefaultBodyLimit::max(TRANSCRIPT_BODY_LIMIT));
-    let mut app = app.merge(ingest_route);
+    let app = app.merge(ingest_route);
     // Simulated platform API (JSON twin of the merchant and reseller pages) and its scripted drift.
     let mut app = app.merge(crate::platform_api::routes());
     // The standalone competitor catalogue: static HTML pages generated on disk (no browser script), under /catalogue/.
