@@ -80,7 +80,7 @@ export function isReadOnly(freshness: string | null | undefined): boolean {
 /** Written state for figures shown while a source is stale: when they were last captured. */
 export function staleAsOfText(capturedAt: string | null | undefined): string {
   const when = capturedAt ? `As of ${friendlyTime(capturedAt)}` : 'Last update unknown';
-  return `${when}, some sources could not be read, so this may be out of date.`;
+  return `${when} — some sources could not be read, so these figures may be out of date.`;
 }
 
 const DUE_TEXT: Record<string, string> = {

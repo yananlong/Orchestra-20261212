@@ -196,6 +196,9 @@ pub enum CaptureProvider {
     Firecrawl,
     /// Test-only adapter. Always labelled; never counts as the live Firecrawl path.
     Simulated,
+    /// Structured JSON from the platform's merchant API (`/platform-api/v1/*`); the body is stored
+    /// in `PageCapture::html` and there is no HTML to cross-check.
+    PlatformApi,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

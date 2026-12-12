@@ -125,6 +125,10 @@ export interface Claim {
   evidence_ids: string[];
   freshness?: Freshness | null;
   state: 'unconfirmed' | 'approved' | 'superseded' | string;
+  /** Who made the claim (reseller, portal, a chat alias, a call speaker). Present on newer servers. */
+  asserted_by?: string | null;
+  /** Where in the source the claim was found. Present on newer servers. */
+  locator?: string | null;
 }
 
 export type CaseKind =
@@ -397,3 +401,88 @@ export interface TestPayView {
   amount_cents: Cents;
   currency: string;
 }
+
+// ---- Sources overview, pull agents and tour bookings (tracks A/B endpoints) ----
+export type SourceRole = 'record' | 'evidence';
+export interface SourceCard {
+  id: string;
+  name: string;
+  channel: string;
+  role: SourceRole;
+  freshness: Freshness | 'failed' | 'unknown' | string | null;
+  last_captured_at: string | null;
+  rows: number | null;
+  cursor: string | null;
+}
+export interface SourcesOverview {
+  snapshot: string | null;
+  captured_at: string | null;
+  sources: SourceCard[];
+  graph: { nodes_by_label: Record<string, number>; edges: number };
+  outputs: { review_cases: number; conflicted_fields: number };
+}
+
+export type AgentRunStatus = 'ok' | 'failed' | 'skipped' | 'unchanged';
+export interface AgentRunChanges {
+  new_evidence: number;
+  new_claims: number;
+  new_cases: number;
+  new_orders: number;
+}
+export interface AgentRun {
+  /** Present on entries of the run log. */
+  agent_id?: string | null;
+  agent_name?: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  status: AgentRunStatus | string;
+  snapshot: string | null;
+  changes: AgentRunChanges | null;
+  error_code: string | null;
+}
+export interface Agent {
+  id: string;
+  name: string;
+  kind: string;
+  source: string;
+  schedule_seconds: number;
+  paused: boolean;
+  last_run: AgentRun | null;
+  next_run_at: string | null;
+}
+export interface AgentList { agents: Agent[] }
+export interface AgentRunList { runs: AgentRun[] }
+
+export type TourFieldState = 'confirmed' | 'unconfirmed' | 'conflicted';
+export interface TourClaim {
+  claim_id: string;
+  value: unknown;
+  asserted_by: string | null;
+  locator: string | null;
+  evidence_ids: string[];
+}
+export interface TourField {
+  field: string;
+  state: TourFieldState | string;
+  value: unknown;
+  portal_value?: unknown;
+  confirmed_value?: unknown;
+  claims: TourClaim[];
+  evidence_ids: string[];
+}
+export interface TourBooking {
+  booking_key: string;
+  platform: string;
+  booking_ref: string;
+  booking_status: string | null;
+  status: 'confirmed' | 'awaiting_confirmation' | 'needs_review' | string;
+  product: { product_id: string; title: string | null } | null;
+  travellers: number | null;
+  price_cents: Cents | null;
+  currency: string | null;
+  fields: TourField[];
+  evidence_ids: string[];
+  message_ids: string[];
+  review_case_ids: string[];
+}
+export interface TourBookingList extends Envelope { bookings: TourBooking[] }

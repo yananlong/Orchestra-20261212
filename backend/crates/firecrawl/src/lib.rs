@@ -18,13 +18,14 @@
 //! timestamp, so the interval is never marked exact.
 
 pub mod catalogue;
+pub mod catalogue_html;
 pub mod client;
 pub mod competitor;
 pub mod freshness;
 pub mod html;
 pub mod portal;
 
-pub use catalogue::{CatalogueCapture, CatalogueOffer, CatalogueOutcome, CatalogueSource, FeesTaxes};
+pub use catalogue::{CapturedPage, CatalogueCapture, CatalogueOffer, CataloguePages, CatalogueOutcome, CatalogueSource, CaptureMode, FeesTaxes, RejectedRecord, Verification};
 pub use client::{FirecrawlClient, Format, ScrapeRequest, ScrapeResponse, TargetUrl};
 pub use competitor::{CompetitorSource, OfferObservation, SourceCapture, SourceOutcome};
 pub use freshness::{ComparisonPolicy, Eligibility, PortalFreshness};

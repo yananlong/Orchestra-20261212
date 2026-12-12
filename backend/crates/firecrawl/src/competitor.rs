@@ -380,11 +380,7 @@ pub async fn capture_source(client: &FirecrawlClient, source: &CompetitorSource)
         source_id: source.id.clone(),
         outcome: SourceOutcome::Failed { code: code.to_owned(), detail: detail.to_owned() },
     };
-    let discovery = CrawlRequest {
-        target: source.listing_url.clone(),
-        limit: u32::from(source.max_pages),
-        timeout_ms: 60_000,
-    };
+    let discovery = CrawlRequest::discovery(source.listing_url.clone(), u32::from(source.max_pages), 60_000);
     let discovered = match client.crawl(&discovery).await {
         Ok(discovered) => discovered,
         Err(err) => return failed(&err.code, &err.detail),
@@ -443,6 +439,7 @@ mod tests {
             received_at: at(11, 1),
             provider_settings: json!({ "provider": "firecrawl", "maxAge": 0 }),
             html_digest: DIGEST.to_owned(),
+            scrape_id: None,
         }
     }
 
@@ -815,7 +812,7 @@ mod tests {
     #[test]
     fn discovery_keeps_the_listing_first_and_only_allowed_pages_without_duplicates() {
         let scoped = source("/tours", 3);
-        let page = |url: &str, page_status: u16| CrawlPage { url: url.to_owned(), page_status };
+        let page = |url: &str, page_status: u16| CrawlPage { url: url.to_owned(), page_status, html: None };
         let discovered = [
             page("https://marketplace.example/tours/versailles-day-trip", 200),
             page("https://other.example/tours/versailles-day-trip", 200),

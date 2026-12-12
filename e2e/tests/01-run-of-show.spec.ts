@@ -94,6 +94,9 @@ test('I1 draft: edit and approve with the keyboard only', async () => {
   await expect(page.getByText('Version 2')).toBeVisible();
   const approve = page.getByRole('button', { name: 'Approve draft' });
   await pressButton(page, approve, 'Enter');
+  // Approval is a review step first: the message is restated, then confirmed.
+  await expect(page.getByRole('group', { name: 'Confirm approval' })).toBeVisible();
+  await pressButton(page, page.getByRole('button', { name: 'Confirm approval' }), 'Enter');
   await expect(page.getByText('Ready for manual sending').first()).toBeVisible();
   // No send control anywhere.
   await expect(page.getByRole('button', { name: /send/i })).toHaveCount(0);
@@ -165,14 +168,14 @@ test('grouped_invoice, clarification, identity mapping, underallocation blocked,
   await expect(lines).toContainText('PO3 / 4473 or PO5 / 4475 (unresolved)');
   await expect(lines).toContainText('Not normalised, in review');
   await expect(page.getByText('S-73 refers to PO3')).toBeVisible();
-  await expect(page.getByText(/pending €850\.00/)).toBeVisible();
+  await expect(page.getByText(/pending approval €850\.00/)).toBeVisible();
 
   const idForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Resolve identity' }) });
   await idForm.getByLabel('Line', { exact: true }).selectOption('L1');
   await idForm.getByLabel('Reviewed identity').selectOption({ label: 'PO3 / 4473' });
   const boxes = idForm.getByRole('checkbox');
   for (let i = 0; i < (await boxes.count()); i++) await boxes.nth(i).check();
-  await idForm.getByLabel('Rationale').fill('Supplier response maps S-73 to PO3 for order 4473.');
+  await idForm.getByLabel('Reason for this identity').fill('Supplier response maps S-73 to PO3 for order 4473.');
   await idForm.getByRole('button', { name: 'Review your choice' }).click();
   await expect(idForm.getByText(/You are about to record that line L1/)).toBeVisible();
   await idForm.getByRole('button', { name: 'Resolve identity' }).click();
@@ -183,9 +186,8 @@ test('grouped_invoice, clarification, identity mapping, underallocation blocked,
   await expect(alloc.getByLabel('L2 target order')).toHaveValue('harbor-4475');
   // An underallocated proposal is blocked in the form...
   await alloc.getByLabel('L1 amount (EUR)').fill('300.00');
-  await alloc.getByLabel('Rationale').fill('Reviewed allocation.');
-  await expect(alloc).toContainText('Does not conserve');
-  await expect(alloc).toContainText('Remaining €50.00');
+  await alloc.getByLabel('Reason for this split').fill('Reviewed allocation.');
+  await expect(alloc).toContainText('€50.00 still to share out');
   await expect(alloc.getByRole('button', { name: 'Review your choice' })).toBeDisabled();
   // ...and by the server (422 invalid_allocation), with nothing recorded.
   const detail = await (await fetch(`${BASE()}/api/reviews/identity-G1-S-73`, { headers: { 'X-API-Key': 'e2e-operator' } })).json() as any;
@@ -203,7 +205,7 @@ test('grouped_invoice, clarification, identity mapping, underallocation blocked,
   expect((await res.json() as any).error).toBe('invalid_allocation');
   // Proper allocation conserves and is approved.
   await alloc.getByLabel('L1 amount (EUR)').fill('350.00');
-  await expect(alloc).toContainText('Conserved');
+  await expect(alloc).toContainText('Adds up to the document total');
   await alloc.getByRole('button', { name: 'Review your choice' }).click();
   await expect(alloc.getByRole('group', { name: 'Confirm allocation' })).toContainText('L1 S-73: €350.00 to PO3 / 4473');
   await expect(alloc.getByRole('group', { name: 'Confirm allocation' })).toContainText('the full document total');
@@ -271,11 +273,11 @@ test('voice test link shows on the Events screen and the test-pay page is minima
 
 test('historical snapshot mode disables actions', async () => {
   await page.goto(`/reviews/pickup-4471?snapshot=${snap.A}`);
-  await expect(page.getByText(/Historical view of/)).toBeVisible();
+  await expect(page.getByText(/You are viewing a saved version/)).toBeVisible();
   await expect(page.getByText(/Read-only: this is a historical view/).first()).toBeVisible();
   await expect(page.getByRole('button', { name: /Review your choice|Confirm pickup time/ })).toHaveCount(0);
   await page.goto(`/reviews/invoice-I1?snapshot=${snap.B}`);
-  await expect(page.getByText(/Historical view of/)).toBeVisible();
+  await expect(page.getByText(/You are viewing a saved version/)).toBeVisible();
   await expect(page.getByRole('button', { name: /Approve draft|Save draft/ })).toHaveCount(0);
   await expect(page.getByLabel('Draft text')).toHaveJSProperty('readOnly', true);
   await page.goto(`/ingest?snapshot=${snap.A}`);

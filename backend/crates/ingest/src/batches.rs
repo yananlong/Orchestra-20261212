@@ -197,6 +197,15 @@ fn sv(r: &serde_json::Map<String, Value>, k: &str) -> Option<String> {
     r.get(k).and_then(Value::as_str).map(str::to_owned)
 }
 
+/// A text field, or an integer field rendered as text (the HTML page shows travellers as text, the API as a number).
+fn nv(r: &serde_json::Map<String, Value>, k: &str) -> Option<String> {
+    match r.get(k)? {
+        Value::String(x) => Some(x.clone()),
+        Value::Number(n) => n.as_i64().map(|i| i.to_string()),
+        _ => None,
+    }
+}
+
 fn iv(r: &serde_json::Map<String, Value>, k: &str) -> Option<i64> {
     r.get(k).and_then(Value::as_i64)
 }
@@ -479,10 +488,15 @@ pub async fn capture_reseller(adapter: &dyn CaptureAdapter) -> Result<HashMap<St
     let mut out = HashMap::new();
     for path in RESELLER_PATHS {
         let c = adapter.capture(path).await?;
-        let parsed = crate::capture::parse::parse_page(&c.html)?;
-        let want = if path == "/reseller/tours" { "tours" } else { "bookings" };
-        if parsed.label != want || !same_records(&parsed.records, &c.records) {
-            return Err(IngestError::Capture(crate::capture::cap_err("extraction_mismatch", format!("{path}: extracted records differ from the returned HTML"))));
+        if c.provider == pecunia_core::domain::CaptureProvider::PlatformApi {
+            // Structured API capture: validated against its own JSON body, there is no HTML.
+            crate::capture::validate_api_page(path, &c)?;
+        } else {
+            let parsed = crate::capture::parse::parse_page(&c.html)?;
+            let want = if path == "/reseller/tours" { "tours" } else { "bookings" };
+            if parsed.label != want || !same_records(&parsed.records, &c.records) {
+                return Err(IngestError::Capture(crate::capture::cap_err("extraction_mismatch", format!("{path}: extracted records differ from the returned HTML"))));
+            }
         }
         out.insert(path.to_owned(), c);
     }
@@ -579,7 +593,7 @@ fn add_reseller(b: &mut Builder, caps: &HashMap<String, PageCapture>) -> Result<
             return Err(IngestError::Batch("booking names an unknown product".into()));
         }
         b.orders.insert(okey.clone());
-        let travellers: Option<i64> = sv(r, "travellers").and_then(|t| t.parse().ok()).filter(|n: &i64| (1..=30).contains(n));
+        let travellers: Option<i64> = nv(r, "travellers").and_then(|t| t.parse().ok()).filter(|n: &i64| (1..=30).contains(n));
         let cust = b.customer(&sv(r, "customer_ref").unwrap_or_default());
         b.node(
             "Order",
@@ -613,7 +627,7 @@ fn add_reseller(b: &mut Builder, caps: &HashMap<String, PageCapture>) -> Result<
         b.edge("FOR_PRODUCT", nref("Booking", &format!("{okey}:booking")), nref("TourProduct", &format!("{RESELLER}:{pid}")));
         // The booking page's own values are claims of the reseller, kept beside the client's.
         tour_field(b, &okey, "product", ev_b, Some(&pid), vec![]);
-        tour_field(b, &okey, "party_size", ev_b, sv(r, "travellers").as_deref(), vec![]);
+        tour_field(b, &okey, "party_size", ev_b, nv(r, "travellers").as_deref(), vec![]);
         tour_field(b, &okey, "pickup_location", ev_b, sv(r, "pickup_point").as_deref(), vec![]);
         if let (Some(d), Some(t), Some(z)) = (sv(r, "pickup_date"), sv(r, "pickup_time"), sv(r, "pickup_timezone")) {
             tour_field(b, &okey, "pickup", ev_b, Some(&format!("{d} {t} {z}")), vec![("date", s(d)), ("time", s(t)), ("timezone", s(z))]);

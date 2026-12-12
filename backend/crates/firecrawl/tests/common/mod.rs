@@ -184,6 +184,8 @@ pub struct CrawlPlan {
     /// A verbatim JSON body answered to every status request, instead of the
     /// plan's status and pages.
     pub raw_status: Option<Value>,
+    /// `data[].html` of a page, keyed by its URL; a page without an entry has no `html`.
+    pub html: std::collections::BTreeMap<String, String>,
 }
 
 impl CrawlPlan {
@@ -195,7 +197,14 @@ impl CrawlPlan {
             pages: pages.iter().map(|(url, status)| ((*url).to_owned(), *status)).collect(),
             page_size: None,
             raw_status: None,
+            html: std::collections::BTreeMap::new(),
         }
+    }
+
+    /// Gives the page at `url` this HTML in the crawl result.
+    pub fn with_html(mut self, url: impl Into<String>, html: impl Into<String>) -> Self {
+        self.html.insert(url.into(), html.into());
+        self
     }
 
     /// A crawl whose status requests report `status` instead of `completed`.
@@ -528,7 +537,10 @@ async fn crawl_status(
     let to = plan.page_size.map_or(plan.pages.len(), |page_size| from.saturating_add(page_size.max(1)).min(plan.pages.len()));
     let data: Vec<Value> = plan.pages[from..to]
         .iter()
-        .map(|(url, status)| json!({ "metadata": { "url": url, "statusCode": status } }))
+        .map(|(url, status)| match plan.html.get(url) {
+            Some(html) => json!({ "html": html, "metadata": { "url": url, "statusCode": status } }),
+            None => json!({ "metadata": { "url": url, "statusCode": status } }),
+        })
         .collect();
     let total = plan.pages.len();
     let mut answer = json!({ "success": true, "status": "completed", "total": total, "completed": total, "data": data });

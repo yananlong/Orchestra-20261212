@@ -11,10 +11,14 @@ export async function voice(path: string, body: unknown, idem?: string) {
   return { status: res.status, json: (await res.json()) as Record<string, unknown> };
 }
 
+/**
+ * The app restores its demo key on load, so the sign-in form is not reachable. Put the key where the
+ * app reads it (tab storage) and reload so the next requests carry it.
+ */
 export async function signIn(page: Page, key = KEYS.operator) {
   await page.goto('/');
-  await page.getByLabel('Operator key').fill(key);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.evaluate((k) => sessionStorage.setItem('pecunia.operatorKey', k), key);
+  await page.reload();
 }
 
 const isFocused = (l: Locator) => l.evaluate((el) => el === document.activeElement);

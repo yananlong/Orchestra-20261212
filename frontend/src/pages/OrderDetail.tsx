@@ -4,9 +4,11 @@ import { ContextBar, ErrorNote, EvidenceList, Loading, Money, Section, StatusPil
 import { useLoad, useSnapshotParam } from '../lib/hooks';
 import {
   allocationStateText, bookingStatusText, caseLabel, claimStateText, claimWhen, commissionStateText, dueText, formatMoney, formatSigned,
-  marginStateText, settlementPlain,
+  marginStateText, settlementPlain, staleAsOfText,
 } from '../lib/format';
 import type { Claim } from '../api/types';
+import { Provenance } from '../components/Provenance';
+import { traceFieldsFromClaims } from '../lib/provenance';
 
 export function ClaimCard({ c }: { c: Claim }) {
   const raw = [c.date, c.time, c.timezone].filter(Boolean).join(' ');
@@ -44,6 +46,9 @@ export function OrderDetailPage() {
             <StatusPill text={o.pickup.state === 'verified' ? 'Pickup verified' : 'Pickup unconfirmed'} tone={o.pickup.state === 'verified' ? 'ok' : 'pending'} />{' '}
             <Link to={`/compare?order=${encodeURIComponent(o.id)}&b=${encodeURIComponent(data?.snapshot ?? '')}`}>Compare with an earlier version</Link>
           </p>
+          {data?.freshness === 'stale' ? (
+            <p className="muted stale-line"><span aria-hidden="true">⚠</span> {staleAsOfText(data.captured_at ?? data.submitted_at)}</p>
+          ) : null}
           <div className="two-col">
             <Section title="Customer balance">
               <p className="muted">What the customer has paid so far and what they still owe for this booking.</p>
@@ -144,6 +149,8 @@ export function OrderDetailPage() {
               <p key={c}><Link to={withSnapshot(`/reviews/${c}`)} title={c}>Open the case: {caseLabel(c)}</Link></p>
             ))}
           </Section>
+
+          <Provenance fields={traceFieldsFromClaims(o.claims ?? [], o.evidence)} />
 
           <Section title="Evidence">
             <p className="muted">The documents and messages behind the figures above.</p>

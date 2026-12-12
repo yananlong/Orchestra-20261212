@@ -913,6 +913,7 @@ mod tests {
             received_at: lower + TimeDelta::minutes(1),
             provider_settings: json!({ "provider": "firecrawl", "maxAge": 0 }),
             html_digest: String::new(),
+            scrape_id: None,
         }
     }
 

@@ -105,6 +105,9 @@ impl From<TargetUrl> for Url {
 pub enum Format {
     #[serde(rename = "rawHtml")]
     RawHtml,
+    /// The page's HTML after rendering; what a crawl returns for `formats: ["html"]`.
+    #[serde(rename = "html")]
+    Html,
     /// Firecrawl's schema-based extraction: `{"type": "json", "schema": {...}}`.
     #[serde(rename = "json")]
     Json { schema: Value },
@@ -114,6 +117,7 @@ impl Format {
     fn name(&self) -> &'static str {
         match self {
             Format::RawHtml => "rawHtml",
+            Format::Html => "html",
             Format::Json { .. } => "json",
         }
     }
@@ -158,6 +162,8 @@ pub struct ScrapeResponse {
     pub provider_settings: Value,
     /// sha256 hex of `raw_html`; empty when no HTML was requested.
     pub html_digest: String,
+    /// The provider's ID of this scrape (`metadata.id`), for provenance.
+    pub scrape_id: Option<String>,
 }
 
 pub struct FirecrawlClient {
@@ -187,6 +193,11 @@ impl FirecrawlClient {
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// The clock every acquisition time of this client comes from.
+    pub fn now(&self) -> Timestamp {
+        self.clock.now()
     }
 
     /// Request timeout in milliseconds (1 s to 5 min, as Firecrawl allows).
@@ -319,8 +330,8 @@ impl FirecrawlClient {
             _ => return Err(capture_err("cache_state_unknown", "capture provider did not report a cache miss")),
         }
 
-        let wants_html = req.formats.iter().any(|f| matches!(f, Format::RawHtml));
-        let raw_html = match data.get("rawHtml") {
+        let wants_html = req.formats.iter().any(|f| matches!(f, Format::RawHtml | Format::Html));
+        let raw_html = match data.get("rawHtml").or_else(|| data.get("html")) {
             Some(Value::String(s)) => Some(s.clone()),
             _ if wants_html => {
                 return Err(capture_err("invalid_capture", "capture returned no HTML"));
@@ -354,6 +365,7 @@ impl FirecrawlClient {
                 "formats": req.formats.iter().map(Format::name).collect::<Vec<_>>(),
             }),
             html_digest,
+            scrape_id: meta.get("id").and_then(Value::as_str).filter(|id| !id.is_empty() && id.len() <= 128).map(str::to_owned),
         })
     }
 
@@ -366,7 +378,30 @@ impl FirecrawlClient {
     /// Bounded discovery through Firecrawl Crawl. Returned pages are only
     /// candidates: each must be scraped with `maxAge: 0` before use.
     pub async fn crawl(&self, req: &CrawlRequest) -> Result<CrawlOutcome, CaptureError> {
-        let body = json!({ "url": req.target.as_str(), "limit": req.limit });
+        let mut body = json!({ "url": req.target.as_str(), "limit": req.limit });
+        // Only these options are ever sent: the path scope, the page format, the
+        // cache bypass and the page budget. Nothing lets the crawl leave the configured site.
+        if !req.include_paths.is_empty() {
+            body["includePaths"] = json!(req.include_paths);
+        }
+        if !req.exclude_paths.is_empty() {
+            body["excludePaths"] = json!(req.exclude_paths);
+        }
+        if !req.formats.is_empty() || req.max_age_ms.is_some() {
+            let mut options = json!({});
+            if !req.formats.is_empty() {
+                options["formats"] = json!(req.formats);
+            }
+            if let Some(max_age) = req.max_age_ms {
+                options["maxAge"] = json!(max_age);
+            }
+            if let Some(sitemap) = &req.sitemap {
+                options["sitemap"] = json!(sitemap);
+            }
+            body["scrapeOptions"] = options;
+        }
+        body["allowExternalLinks"] = json!(false);
+        body["crawlEntireDomain"] = json!(false);
         let started: Value = self
             .http
             .post(self.endpoint("v2/crawl")?)
@@ -410,7 +445,11 @@ impl FirecrawlClient {
                 .await
                 .map_err(|_| capture_err("provider_malformed", "capture provider returned a non-JSON body"))?;
             match status.get("status").and_then(Value::as_str) {
-                Some("completed") => return self.crawl_pages(status, deadline).await,
+                Some("completed") => {
+                    let mut outcome = self.crawl_pages(status, deadline).await?;
+                    outcome.id = id.to_owned();
+                    return Ok(outcome);
+                }
                 Some("scraping" | "starting") => {}
                 Some("cancelled") => return Err(capture_err("provider_failed", "crawl was cancelled")),
                 Some(_) | None => return Err(capture_err("provider_failed", "crawl did not complete")),
@@ -459,17 +498,40 @@ pub struct CrawlRequest {
     pub target: TargetUrl,
     /// Maximum pages; Firecrawl's default is 10,000, so this is always sent.
     pub limit: u32,
+    /// Timeout of the whole crawl (start, polling and result), in milliseconds.
     pub timeout_ms: u64,
+    /// `includePaths`: regexes the URL path must match. Empty sends nothing, and the crawl
+    /// then stays on children of the target (the provider's default scope).
+    pub include_paths: Vec<String>,
+    /// `excludePaths`: regexes the URL path must not match.
+    pub exclude_paths: Vec<String>,
+    /// `scrapeOptions.formats`; empty sends no `scrapeOptions` (discovery only).
+    pub formats: Vec<Format>,
+    /// `scrapeOptions.maxAge` in milliseconds; `Some(0)` bypasses the provider's cache.
+    pub max_age_ms: Option<u64>,
+    /// `scrapeOptions.sitemap` (`"skip"` keeps discovery to on-page links).
+    pub sitemap: Option<String>,
+}
+
+impl CrawlRequest {
+    /// Discovery only: the final URLs and page statuses of the pages under `target`.
+    pub fn discovery(target: TargetUrl, limit: u32, timeout_ms: u64) -> Self {
+        Self { target, limit, timeout_ms, include_paths: Vec::new(), exclude_paths: Vec::new(), formats: Vec::new(), max_age_ms: None, sitemap: None }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrawlPage {
     pub url: String,
     pub page_status: u16,
+    /// The page's HTML, when the crawl asked for `html` and the page returned it.
+    pub html: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct CrawlOutcome {
+    /// The crawl job's ID, as the provider reports it.
+    pub id: String,
     pub pages: Vec<CrawlPage>,
 }
 
@@ -480,6 +542,7 @@ fn pages_from_crawl(status: &Value) -> Result<CrawlOutcome, CaptureError> {
         .ok_or_else(|| capture_err("provider_malformed", "crawl result has no data array"))?;
     let mut pages = Vec::with_capacity(data.len());
     for page in data {
+        let html = page.get("html").and_then(Value::as_str).map(str::to_owned);
         let meta = page
             .get("metadata")
             .and_then(Value::as_object)
@@ -497,9 +560,9 @@ fn pages_from_crawl(status: &Value) -> Result<CrawlOutcome, CaptureError> {
             .and_then(Value::as_i64)
             .and_then(|status| u16::try_from(status).ok())
             .ok_or_else(|| capture_err("provider_malformed", "crawl result has a page without a page status"))?;
-        pages.push(CrawlPage { url: url.to_string(), page_status });
+        pages.push(CrawlPage { url: url.to_string(), page_status, html });
     }
-    Ok(CrawlOutcome { pages })
+    Ok(CrawlOutcome { id: String::new(), pages })
 }
 
 /// The URL of the next part of a crawl result, `None` when the response
@@ -607,7 +670,7 @@ mod tests {
         }
         // A well-formed page is kept with its URL and status; an empty result has no page.
         let outcome = pages_from_crawl(&json!({ "data": [well_formed] })).unwrap();
-        assert_eq!(outcome.pages, [CrawlPage { url: "https://marketplace.example/tours/a".to_owned(), page_status: 200 }]);
+        assert_eq!(outcome.pages, [CrawlPage { url: "https://marketplace.example/tours/a".to_owned(), page_status: 200, html: None }]);
         assert!(pages_from_crawl(&json!({ "data": [] })).unwrap().pages.is_empty());
     }
 

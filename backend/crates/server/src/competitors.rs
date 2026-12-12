@@ -57,15 +57,16 @@ fn config(st: &AppState) -> ApiResult<CompetitorConfig> {
 }
 
 /// The capture seam for competitor documents: the simulated local GET, or ingest's Firecrawl client.
-fn adapter(st: &AppState) -> ApiResult<Box<dyn CompetitorAdapter>> {
-    match st.settings.capture_mode {
-        crate::CaptureMode::Simulated => Ok(Box::new(SimulatedCompetitorCapture::with_clock(st.clock.clone()))),
-        crate::CaptureMode::Firecrawl => {
+fn adapter(st: &AppState, live: bool) -> ApiResult<Box<dyn CompetitorAdapter>> {
+    match (st.settings.capture_mode, live) {
+        (crate::CaptureMode::Firecrawl, true) => {
             let key = st.settings.firecrawl_key.as_deref().ok_or_else(ApiError::unavailable)?;
             let api = std::env::var("FIRECRAWL_API_URL").unwrap_or_else(|_| "https://api.firecrawl.dev".into());
             let client = pecunia_firecrawl::FirecrawlClient::new(key).and_then(|c| c.with_api_base(&api)).map_err(|_| ApiError::source_failed())?;
             Ok(Box::new(FirecrawlDocumentCapture::new(client.with_clock(st.clock.clone()))))
         }
+        // Free local GET: the simulated mode, or any non-live (agent) run.
+        _ => Ok(Box::new(SimulatedCompetitorCapture::with_clock(st.clock.clone()))),
     }
 }
 
@@ -73,8 +74,14 @@ fn adapter(st: &AppState) -> ApiResult<Box<dyn CompetitorAdapter>> {
 /// verified offers. A source that fails is recorded as failed and reported; if no source yields a
 /// usable document, nothing is published and the failure is the response.
 pub async fn ingest(st: &AppState, idem: &str) -> Reply {
+    ingest_with(st, idem, st.settings.capture_mode == crate::CaptureMode::Firecrawl).await
+}
+
+/// `ingest`, with the live (Firecrawl) path chosen explicitly: `live` is honoured only in Firecrawl
+/// capture mode, otherwise the free simulated GET is used (pull agents never go live unasked).
+pub async fn ingest_with(st: &AppState, idem: &str, live: bool) -> Reply {
     let config = config(st)?;
-    let adapter = adapter(st)?;
+    let adapter = adapter(st, live)?;
     let now = st.clock.now();
     let mut captures = Vec::new();
     let mut outcomes: Vec<Value> = Vec::new();

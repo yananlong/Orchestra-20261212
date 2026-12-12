@@ -8,12 +8,14 @@ use pecunia_core::domain::{CaptureError, CaptureProvider, PORTAL_PATHS, PageCapt
 
 mod firecrawl;
 pub mod parse;
+mod platform_api;
 mod simulated;
 mod validate;
 
 pub use firecrawl::FirecrawlCapture;
+pub use platform_api::{DEFAULT_PLATFORM_KEY, PlatformApiCapture, api_path};
 pub use simulated::SimulatedCapture;
-pub use validate::validate_portal;
+pub use validate::{validate_api_page, validate_portal};
 
 pub type CaptureFuture<'a> = Pin<Box<dyn Future<Output = Result<PageCapture, CaptureError>> + Send + 'a>>;
 
@@ -58,3 +60,5 @@ impl CaptureAdapter for ReplayCapture {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod platform_api_tests;

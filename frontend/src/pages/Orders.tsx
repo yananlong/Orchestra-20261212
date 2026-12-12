@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { ContextBar, ErrorNote, Loading, Money, StatusPill } from '../components/ui';
 import { useLoad, useSnapshotParam } from '../lib/hooks';
-import { bookingStatusText, caseLabel, dueText, marginStateText, settlementPlain } from '../lib/format';
+import { bookingStatusText, caseLabel, dueText, marginStateText, settlementPlain, staleAsOfText } from '../lib/format';
 import type { OrderSummary } from '../api/types';
 
 export function toneForDue(d: string | null): 'ok' | 'pending' | 'error' | 'neutral' {
@@ -20,6 +20,8 @@ export function OrdersPage() {
   const rows: OrderSummary[] = (data?.orders ?? []).filter(
     (o) => !q || o.booking_ref.includes(q.trim()) || o.id.includes(q.trim()),
   );
+  // While the source is stale, balances and states below are the last known, not confirmed current.
+  const stale = data?.freshness === 'stale';
   return (
     <>
       <h1>Orders</h1>
@@ -58,6 +60,7 @@ export function OrdersPage() {
                   <th scope="row" data-label="Booking">
                     <Link to={withSnapshot(`/orders/${o.id}`)}>Order {o.booking_ref}</Link>
                     <div className="muted">{bookingStatusText(o.booking_status)}</div>
+                    {stale ? <div className="muted stale-line"><span aria-hidden="true">⚠</span> {staleAsOfText(data?.captured_at ?? data?.submitted_at)}</div> : null}
                   </th>
                   <td data-label="Balance due" className="num">
                     <Money cents={o.balance_cents} />

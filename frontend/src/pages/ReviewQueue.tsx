@@ -54,7 +54,7 @@ export function ReviewQueue() {
                     <div>
                       <StatusPill text={caseStateText(c.state)} tone={c.state === 'resolved' ? 'ok' : 'pending'} />
                       {c.draft_status ? <> <StatusPill text={humanize(c.draft_status)} /></> : null}
-                      <div>{c.next_action}</div>
+                      <div>{c.state === 'resolved' ? 'Decided. Open it to review or change the decision.' : c.next_action}</div>
                     </div>
                     <Link to={withSnapshot(`/reviews/${c.id}`)} aria-label={`Review ${c.title}`}>Review →</Link>
                   </li>

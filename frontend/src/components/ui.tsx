@@ -70,7 +70,10 @@ export function ContextBar({ env, sources }: { env: Envelope | null; sources?: S
   const loc = useLocation();
   if (!env) return null;
   const historical = env.freshness === 'historical';
-  const updated = friendlyTime(env.captured_at ?? env.submitted_at);
+  const readOnly = isReadOnly(env.freshness);
+  const askedForSaved = new URLSearchParams(loc.search).has('snapshot');
+  const stamp = env.captured_at ?? env.submitted_at;
+  const updated = friendlyTime(stamp);
   const onQueue = loc.pathname === '/';
   const affected = (sources ?? []).filter((s) => s.freshness !== 'fresh' || s.error).map((s) => s.label);
   return (
@@ -85,11 +88,16 @@ export function ContextBar({ env, sources }: { env: Envelope | null; sources?: S
           )}
         </p>
       ) : null}
-      {env.freshness === 'fresh' ? <p className="status-line">Showing the latest information. Updated {updated}.</p> : null}
-      {env.freshness === 'empty' ? <p className="status-line">Nothing has been captured yet.</p> : null}
+      {env.freshness === 'fresh' ? (
+        <p className="status-line">
+          Showing the latest information. Updated {updated}.
+          {askedForSaved && !readOnly ? ' The saved version you opened is the latest one, so changes are allowed.' : ''}
+        </p>
+      ) : null}
+      {env.freshness === 'empty' ? <p className="status-line">Nothing has been captured yet, so changes are turned off for now.</p> : null}
       {historical ? (
         <p className="note note-pending" role="status">
-          Historical view of {env.snapshot}. Read-only: write actions are hidden or disabled.{' '}
+          You are viewing a saved version{stamp ? ` from ${updated}` : ''}, not the latest. Read-only: changes are turned off here.{' '}
           <Link to="?">Return to latest</Link>
         </p>
       ) : null}

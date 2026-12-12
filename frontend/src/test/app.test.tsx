@@ -55,6 +55,7 @@ describe('draft approve flow', () => {
     vi.spyOn(api, 'approveDraft').mockResolvedValue({ ...draft, status: 'ready_for_manual_sending' });
     render(<DraftEditor caseId="invoice-I1" draft={draft} readOnly={false} dependencyRevision="r1" />);
     await userEvent.click(screen.getByRole('button', { name: /approve draft/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm approval' }));
     expect(await screen.findByText('Ready for manual sending')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /send/i })).toBeNull();
     expect(screen.queryByRole('link', { name: /send/i })).toBeNull();
@@ -63,6 +64,7 @@ describe('draft approve flow', () => {
     vi.spyOn(api, 'approveDraft').mockRejectedValue(new ApiError(409, 'stale_dependency'));
     render(<DraftEditor caseId="invoice-I1" draft={draft} readOnly={false} dependencyRevision="r1" />);
     await userEvent.click(screen.getByRole('button', { name: /approve draft/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm approval' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/reopen the current evidence/i);
     expect(screen.queryByText('Ready for manual sending')).toBeNull();
     expect(describeError(new ApiError(409, 'conflict'))).toMatch(/not recorded/i);
@@ -105,8 +107,9 @@ describe('historical mode', () => {
     expect(screen.queryByRole('button', { name: /save draft/i })).toBeNull();
     expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
     render(<PickupForm caseId="c" claims={[]} dependencyRevision="r" readOnly onDone={() => {}} />);
-    expect(screen.getAllByText(/read-only/i).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /approve pickup/i })).toBeNull();
+    // The page's context bar says the view is read-only; the form itself renders nothing to act on.
+    expect(screen.queryByRole('button', { name: /review your choice|confirm pickup/i })).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
   });
   it('orders page shows the historical banner', async () => {
     const hist: OrderList = { snapshot: 'abc', submitted_at: null, captured_at: null, freshness: 'historical', orders: [] };
@@ -140,17 +143,16 @@ describe('allocation form', () => {
   it('disables approve and shows the shortfall live', async () => {
     const decide = vi.spyOn(api, 'decide');
     render(<AllocationForm caseId="g" bill={bill} evidenceIds={['G1:L1']} dependencyRevision="r" readOnly={false} onDone={() => {}} />);
-    await userEvent.type(screen.getByLabelText(/rationale/i), 'checked');
+    await userEvent.type(screen.getByLabelText(/reason for this split/i), 'checked');
     const btn = screen.getByRole('button', { name: 'Review your choice' });
     expect(btn).toBeEnabled();
-    expect(screen.getByRole('status')).toHaveTextContent('Conserved');
+    expect(screen.getByRole('status')).toHaveTextContent('Adds up to the document total');
     const l2 = screen.getByLabelText('L2 amount (EUR)');
     await userEvent.clear(l2);
     await userEvent.type(l2, '499.99');
     expect(btn).toBeDisabled();
     const status = screen.getByRole('status');
-    expect(within(status).getByText(/Does not conserve/)).toBeInTheDocument();
-    expect(status).toHaveTextContent('Remaining €0.01');
+    expect(status).toHaveTextContent('€0.01 still to share out');
     await userEvent.click(btn);
     expect(decide).not.toHaveBeenCalled();
     await waitFor(() => expect(btn).toBeDisabled());
@@ -205,7 +207,7 @@ describe('allocation confirm step', () => {
     const decide = vi.spyOn(api, 'decide').mockResolvedValue(decisionRecord as never);
     render(<MemoryRouter><AllocationForm caseId="g" bill={bill} evidenceIds={['G1:L1']} dependencyRevision="r1" readOnly={false} onDone={() => {}} /></MemoryRouter>);
     expect(screen.queryByRole('button', { name: 'Approve allocation' })).toBeNull();
-    await userEvent.type(screen.getByLabelText(/rationale/i), 'checked');
+    await userEvent.type(screen.getByLabelText(/reason for this split/i), 'checked');
     await userEvent.click(screen.getByRole('button', { name: 'Review your choice' }));
     expect(decide).not.toHaveBeenCalled();
     const panel = screen.getByRole('group', { name: 'Confirm allocation' });
@@ -224,7 +226,7 @@ describe('allocation confirm step', () => {
   it('goes back without recording, and drops the confirm step if the numbers stop adding up', async () => {
     const decide = vi.spyOn(api, 'decide');
     render(<MemoryRouter><AllocationForm caseId="g" bill={bill} evidenceIds={['G1:L1']} dependencyRevision="r1" readOnly={false} onDone={() => {}} /></MemoryRouter>);
-    await userEvent.type(screen.getByLabelText(/rationale/i), 'checked');
+    await userEvent.type(screen.getByLabelText(/reason for this split/i), 'checked');
     await userEvent.click(screen.getByRole('button', { name: 'Review your choice' }));
     await userEvent.click(screen.getByRole('button', { name: 'Go back' }));
     expect(screen.getByRole('button', { name: 'Review your choice' })).toBeEnabled();
@@ -346,7 +348,7 @@ describe('cited decision: identity', () => {
       lines={[{ line_id: 'L1', label: 'S-73', candidates: [{ id: 'harbor-4473', label: 'PO3 / 4473' }] }]} submitLabel="Resolve identity" /></MemoryRouter>);
     await userEvent.selectOptions(screen.getByLabelText('Reviewed identity'), 'harbor-4473');
     await userEvent.click(screen.getByRole('checkbox'));
-    await userEvent.type(screen.getByLabelText(/rationale/i), 'maps to PO3');
+    await userEvent.type(screen.getByLabelText(/reason for this identity/i), 'maps to PO3');
     await userEvent.click(screen.getByRole('button', { name: 'Review your choice' }));
     await userEvent.click(screen.getByRole('button', { name: 'Resolve identity' }));
     expect(decide.mock.calls[0][1]).toEqual({ kind: 'identity_mapping', line_id: 'L1', candidate_id: 'harbor-4473', evidence_ids: ['ev1'], rationale: 'maps to PO3', dependency_revision: 'r1' });
@@ -440,7 +442,7 @@ describe('context bar', () => {
   });
   it('keeps the historical note and says nothing about staleness for it', () => {
     render(<MemoryRouter initialEntries={['/orders']}><ContextBar env={{ ...staleEnv, freshness: 'historical' }} /></MemoryRouter>);
-    expect(screen.getByRole('status')).toHaveTextContent('Historical view of abcdef1234567890. Read-only: write actions are hidden or disabled.');
+    expect(screen.getByRole('status')).toHaveTextContent(/You are viewing a saved version from .*, not the latest\. Read-only: changes are turned off here\./);
     expect(screen.getByRole('link', { name: 'Return to latest' })).toBeInTheDocument();
     expect(screen.queryByText(/out of date/)).toBeNull();
   });

@@ -231,11 +231,7 @@ async fn crawl_returns_the_discovered_pages_once_the_crawl_has_completed() {
         ("https://marketplace.example/tours/seine-cruise", 500),
     ]));
     let client = mock.client(Arc::new(TickClock::start(start())), TIMEOUT_MS);
-    let request = CrawlRequest {
-        target: TargetUrl::parse("https://marketplace.example/tours").expect("a valid listing"),
-        limit: 2,
-        timeout_ms: TIMEOUT_MS,
-    };
+    let request = CrawlRequest::discovery(TargetUrl::parse("https://marketplace.example/tours").expect("a valid listing"), 2, TIMEOUT_MS);
 
     let outcome = client.crawl(&request).await.expect("the crawl completes");
 
@@ -243,7 +239,9 @@ async fn crawl_returns_the_discovered_pages_once_the_crawl_has_completed() {
     assert_eq!(pages, [("https://marketplace.example/tours/louvre-day-trip", 200), ("https://marketplace.example/tours/seine-cruise", 500)]);
     // Discovery is bounded by the page limit the caller set, and the mock
     // only answers a crawl that bears the key.
-    assert_eq!(mock.crawl_bodies(), [json!({ "url": "https://marketplace.example/tours", "limit": 2 })]);
+    // Nothing lets the crawl leave the configured site, and no format or cache option is
+    // sent unless the caller asked for one.
+    assert_eq!(mock.crawl_bodies(), [json!({ "url": "https://marketplace.example/tours", "limit": 2, "allowExternalLinks": false, "crawlEntireDomain": false })]);
     assert_eq!(mock.scrapes().len(), 0, "discovery alone scrapes nothing");
 }
 
@@ -252,7 +250,7 @@ async fn a_crawl_that_does_not_complete_is_a_provider_failure() {
     let mock = MockFirecrawl::start(API_KEY, vec![]).await;
     mock.set_crawl(CrawlPlan::new(&[]).with_status("failed"));
     let client = mock.client(Arc::new(TickClock::start(start())), TIMEOUT_MS);
-    let request = CrawlRequest { target: TargetUrl::parse("https://marketplace.example/tours").unwrap(), limit: 2, timeout_ms: TIMEOUT_MS };
+    let request = CrawlRequest::discovery(TargetUrl::parse("https://marketplace.example/tours").unwrap(), 2, TIMEOUT_MS);
 
     let err = client.crawl(&request).await.expect_err("the crawl did not complete");
     assert_eq!(err.code, "provider_failed");
@@ -375,11 +373,7 @@ async fn a_crawl_that_never_completes_stops_at_its_deadline() {
     let mock = MockFirecrawl::start(API_KEY, vec![]).await;
     mock.set_crawl(CrawlPlan::new(&[]).with_status("scraping"));
     let client = mock.client(Arc::new(TickClock::start(start())), TIMEOUT_MS);
-    let request = CrawlRequest {
-        target: TargetUrl::parse("https://marketplace.example/tours").expect("a valid listing"),
-        limit: 2,
-        timeout_ms: 300,
-    };
+    let request = CrawlRequest::discovery(TargetUrl::parse("https://marketplace.example/tours").expect("a valid listing"), 2, 300);
 
     let err = client.crawl(&request).await.expect_err("the deadline ends the poll");
     assert_eq!(err.code, "provider_failed");
@@ -391,11 +385,7 @@ async fn a_crawl_that_never_completes_stops_at_its_deadline() {
 async fn a_crawl_id_outside_the_expected_shape_is_rejected() {
     let mock = MockFirecrawl::start(API_KEY, vec![]).await;
     let client = mock.client(Arc::new(TickClock::start(start())), TIMEOUT_MS);
-    let request = CrawlRequest {
-        target: TargetUrl::parse("https://marketplace.example/tours").expect("a valid listing"),
-        limit: 2,
-        timeout_ms: TIMEOUT_MS,
-    };
+    let request = CrawlRequest::discovery(TargetUrl::parse("https://marketplace.example/tours").expect("a valid listing"), 2, TIMEOUT_MS);
     for id in ["", "crawl mock", "crawl/mock", "crawl?x", "crawl#x", "crawl\nx", "crawl.x"] {
         mock.set_crawl(CrawlPlan::new(&[]).with_id(id));
         let err = client.crawl(&request).await.expect_err("an unexpected crawl id");
@@ -411,7 +401,7 @@ fn html_request() -> ScrapeRequest {
 
 /// A crawl of the listing, bounded to two pages, with `timeout_ms`.
 fn listing_crawl(timeout_ms: u64) -> CrawlRequest {
-    CrawlRequest { target: TargetUrl::parse(LISTING).expect("a valid listing"), limit: 2, timeout_ms }
+    CrawlRequest::discovery(TargetUrl::parse(LISTING).expect("a valid listing"), 2, timeout_ms)
 }
 
 #[tokio::test]

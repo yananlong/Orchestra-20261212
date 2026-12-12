@@ -1,6 +1,7 @@
 // Mock backend for development without the Rust server (VITE_MOCK=1).
 // Values follow the fixture book in docs/demo-and-delivery.md. The UI labels this "Mock data".
 import { ApiError } from './client';
+import { mockSourcesHandle } from './mockSources';
 import type {
   Claim, Draft, Evidence, OrderDetail, OrderSummary, ReviewCaseSummary, ReviewDetail,
   RuleVersion, SourceHealth, DecisionRecord, VoiceEvent, DraftStatus,
@@ -212,6 +213,8 @@ let n = 100;
 export async function mockHandle(method: string, path: string, q: Record<string, string | null | undefined>, body: unknown): Promise<unknown> {
   await delay();
   const b = (body ?? {}) as Record<string, unknown>;
+  const extra = mockSourcesHandle(method, path, body);
+  if (extra !== undefined) return extra;
   if (method === 'GET' && path === '/api/orders') {
     const s = snapOf(q);
     if (s === 'unknown') throw new ApiError(404, 'not_found');

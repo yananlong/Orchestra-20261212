@@ -1,7 +1,7 @@
 import type {
   BatchKind, DecisionBody, DraftApproveBody, DraftSaveBody, Draft, DecisionRecord,
-  IngestResponse, MemoryApproval, MemoryApproveBody, MemoryProposal, MemoryProposalBody,
-  OrderList, OrderRead, ReviewDetail, ReviewList, TestPayView,
+  AgentList, AgentRunList, IngestResponse, MemoryApproval, MemoryApproveBody, MemoryProposal, MemoryProposalBody,
+  OrderList, OrderRead, ReviewDetail, ReviewList, SourcesOverview, TestPayView, TourBookingList,
 } from './types';
 
 export const MOCK: boolean = import.meta.env.VITE_MOCK === '1';
@@ -154,6 +154,13 @@ export const api = {
   approveProposal: (id: string, body: MemoryApproveBody) =>
     write<MemoryApproval>('POST', `/api/memory/proposals/${encodeURIComponent(id)}/approve`, body),
   ingest: (batch: BatchKind) => write<IngestResponse>('POST', '/api/admin/ingest', { batch }),
+  sourcesOverview: () => read<SourcesOverview>('/api/sources/overview'),
+  agents: () => read<AgentList>('/api/agents'),
+  agentRuns: (limit = 50) => request<AgentRunList>('GET', '/api/agents/runs', { query: { limit: String(limit) } }),
+  runAgent: (id: string) => write<unknown>('POST', `/api/agents/${encodeURIComponent(id)}/run`, {}),
+  pauseAgent: (id: string, paused: boolean) =>
+    write<unknown>('POST', `/api/agents/${encodeURIComponent(id)}/pause`, { paused }),
+  tourBookings: (snapshot?: string | null) => read<TourBookingList>('/api/tourism/bookings', snapshot),
   testPay: (token: string) =>
     request<TestPayView>('GET', `/test-pay/${encodeURIComponent(token)}`),
 };
@@ -195,3 +202,11 @@ export const isNotFound = (e: unknown): boolean => e instanceof ApiError && e.st
 export const isWriteFailure = (e: unknown): boolean => e instanceof ApiError && e.phase === 'write';
 export const isStale = (e: unknown): boolean =>
   e instanceof ApiError && e.status === 409 && (e.code === 'stale_dependency' || e.code === 'conflict');
+
+/**
+ * True when the server we are talking to does not offer this view yet (older build): the route is
+ * missing, or the answer was not JSON at all. Pages show a plain "not available yet" note instead
+ * of a failure.
+ */
+export const isUnavailable = (e: unknown): boolean =>
+  (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501)) || e instanceof SyntaxError;

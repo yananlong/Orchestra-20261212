@@ -9,6 +9,8 @@ use chrono::NaiveDate;
 pub enum CaptureMode {
     Simulated,
     Firecrawl,
+    /// Orders from the structured platform API (`/platform-api/v1/*`), not from HTML.
+    PlatformApi,
 }
 
 #[derive(Clone)]
@@ -52,10 +54,11 @@ impl Settings {
                 demo_codes.insert(b.trim().to_owned(), c.trim().to_owned());
             }
         }
-        let mode = match std::env::var("PECUNIA_CAPTURE_MODE").unwrap_or_else(|_| "simulated".into()).as_str() {
+        let mode = match std::env::var("PECUNIA_CAPTURE_MODE").unwrap_or_else(|_| "platform_api".into()).as_str() {
+            "platform_api" => CaptureMode::PlatformApi,
             "simulated" => CaptureMode::Simulated,
             "firecrawl" => CaptureMode::Firecrawl,
-            _ => return Err("PECUNIA_CAPTURE_MODE must be simulated or firecrawl".into()),
+            _ => return Err("PECUNIA_CAPTURE_MODE must be platform_api, simulated or firecrawl".into()),
         };
         let firecrawl_key = std::env::var("FIRECRAWL_API_KEY").ok().filter(|v| !v.is_empty());
         if mode == CaptureMode::Firecrawl && firecrawl_key.is_none() {

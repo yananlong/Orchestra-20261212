@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Link, Route, Routes } from 'react-router-dom';
 import { DEMO_OPERATOR_KEY, getOperatorKey, MOCK, setOperatorKey } from './api/client';
 import { Layout } from './components/Layout';
 import { SignIn } from './pages/SignIn';
@@ -12,6 +12,9 @@ import { ComparePage } from './pages/Compare';
 import { IngestPage } from './pages/Ingest';
 import { EventsPage } from './pages/Events';
 import { TestPayPage } from './pages/TestPay';
+import { SourcesPage } from './pages/Sources';
+import { AgentsPage } from './pages/Agents';
+import { ToursPage } from './pages/Tours';
 
 function Operator() {
   const [authed, setAuthed] = useState(() => {
@@ -31,7 +34,10 @@ function Operator() {
         <Route path="compare" element={<ComparePage />} />
         <Route path="ingest" element={<IngestPage />} />
         <Route path="events" element={<EventsPage />} />
-        <Route path="*" element={<p>Page not found.</p>} />
+        <Route path="sources" element={<SourcesPage />} />
+        <Route path="agents" element={<AgentsPage />} />
+        <Route path="tours" element={<ToursPage />} />
+        <Route path="*" element={<><h1>Page not found</h1><p>We could not find that page. The link may be wrong. <Link to="/">Go back to the review queue</Link>.</p></>} />
       </Route>
     </Routes>
   );

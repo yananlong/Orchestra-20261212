@@ -5,16 +5,12 @@ import type {
   Candidate, Claim, Classification, ClassificationItem, DecisionBody, DecisionRecord, Draft, Evidence, GroupedBill, ReviewCaseSummary,
 } from '../api/types';
 import {
-  ROW_CHOICES, UNIT_OPTIONS, UNIT_QUESTION, choiceOfClass, classesFromChoices, classifyEffect, effectLine, otherOpenCases, remainingText,
-  rowHint, rowTitle, sourceName, unitRationale, type RowChoice, type UnitMeaning,
+  ROW_CHOICES, UNIT_OPTIONS, UNIT_QUESTION, allocationStatus, candidateOrder, choiceOfClass, classesFromChoices, classifyEffect, clockTime, costLine,
+  decisionSummary, effectLine, otherOpenCases, remainingText, rowHint, rowTitle, sourceName, unitRationale, zoneOptions, type RowChoice, type UnitMeaning,
 } from '../lib/decisions';
 import { claimWhen, formatMoney, friendlyTime, humanize, parseEuroToCents } from '../lib/format';
-import { useAction } from '../lib/hooks';
+import { useAction, type ActionState } from '../lib/hooks';
 import { ErrorNote, EvidenceChecks, Field, StatusPill } from './ui';
-
-export function ReadOnlyNote() {
-  return <p className="note note-pending" role="status">Read-only: this is a historical view, so actions are disabled.</p>;
-}
 
 /**
  * Second step of every committing decision: a plain-language restatement of what is about to be
@@ -22,14 +18,21 @@ export function ReadOnlyNote() {
  * panel so keyboard and screen-reader users land on the question.
  */
 export function ConfirmStep({
-  label, title, children, confirmLabel, busyLabel, busy, onBack,
-}: { label: string; title: string; children: ReactNode; confirmLabel: string; busyLabel: string; busy: boolean; onBack: () => void }) {
+  label, title, children, confirmLabel, busyLabel, busy, onBack, replaces,
+}: {
+  label: string; title: string; children: ReactNode; confirmLabel: string; busyLabel: string; busy: boolean; onBack: () => void;
+  /** Set when this decision changes one already recorded, so the reader is told what happens to the earlier one. */
+  replaces?: { version: number } | null;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
   return (
     <div className="confirm" role="group" aria-label={label} tabIndex={-1} ref={ref}>
       <p><strong>{title}</strong></p>
       {children}
+      {replaces ? (
+        <p>This replaces the earlier decision. It is saved as a new version (version {replaces.version + 1}); the earlier decision stays on record.</p>
+      ) : null}
       <div className="actions">
         <button type="submit" className="primary" disabled={busy}>{busy ? busyLabel : confirmLabel}</button>
         <button type="button" onClick={onBack} disabled={busy}>Go back</button>
@@ -38,28 +41,83 @@ export function ConfirmStep({
   );
 }
 
+/**
+ * "Go back" unmounts the focused button, so focus would fall to the page. This returns a ref for the
+ * review button and a go-back handler that puts focus back on it once it is on screen again.
+ */
+function useBackToReview(toFirstStep: () => void) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [n, setN] = useState(0);
+  useEffect(() => { if (n) ref.current?.focus(); }, [n]);
+  return { reviewRef: ref, goBack: () => { toFirstStep(); setN((x) => x + 1); } };
+}
+
+/** Recovery from a stale-evidence conflict: clear the error, return to the first step, say when. */
+function useReopen(act: ActionState, toFirstStep: () => void, onReload?: () => void) {
+  const [at, setAt] = useState<string | null>(null);
+  return {
+    reopen: () => { act.clear(); toFirstStep(); setAt(clockTime(new Date())); onReload?.(); },
+    updatedText: at ? `Evidence updated at ${at}.` : '',
+  };
+}
+
+/** A polite live region that is on the page before it has anything to say, so the text is announced. */
+function LiveNote({ text, className = 'muted' }: { text: string; className?: string }) {
+  return <p aria-live="polite" className={`live-note ${className}`}>{text}</p>;
+}
+
 // ---------------------------------------------------------------- draft
 export function DraftEditor({
   caseId, draft: initial, readOnly, dependencyRevision, onReload,
 }: { caseId: string; draft: Draft; readOnly: boolean; dependencyRevision: string; onReload?: () => void }) {
   const [draft, setDraft] = useState<Draft>(initial);
   const [text, setText] = useState(initial.text);
+  const [approving, setApproving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [focusTick, setFocusTick] = useState(0);
+  const messageRef = useRef<HTMLParagraphElement>(null);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
   const save = useAction();
   const approve = useAction();
   const dirty = text !== draft.text;
   const status = draft.status;
+  // After a save or an approval the button that was focused is disabled or gone, so focus moves to the message.
+  useEffect(() => { if (focusTick) messageRef.current?.focus(); }, [focusTick]);
+  const reopen = useReopen(approve, () => setApproving(false), onReload);
+  const back = useBackToReview(() => setApproving(false));
 
-  async function onSave(e: FormEvent) {
-    e.preventDefault();
+  async function onSave() {
     const d = await save.run(() => api.saveDraft(caseId, { text, evidence_ids: draft.evidence_ids }));
-    if (d) setDraft(d);
+    if (d) {
+      setDraft(d);
+      setMessage(`Draft saved as version ${d.version}. It is not approved yet.`);
+      setFocusTick((n) => n + 1);
+    }
   }
   async function onApprove() {
     const d = await approve.run(() => api.approveDraft(caseId, { draft_version: draft.version, dependency_revision: dependencyRevision }));
-    if (d) setDraft(d);
+    if (d) {
+      setDraft(d);
+      setApproving(false);
+      setMessage('Approved. The message is ready for you to send yourself.');
+      setFocusTick((n) => n + 1);
+    }
+  }
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (approving) void onApprove(); else void onSave();
+  }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage('Message copied. Paste it into your own email or chat to send it.');
+    } catch {
+      areaRef.current?.select();
+      setMessage('Copying did not work here. The text is selected: press Ctrl+C (Command+C on a Mac).');
+    }
   }
   return (
-    <form onSubmit={onSave} aria-labelledby="draft-h">
+    <form onSubmit={onSubmit} aria-labelledby="draft-h">
       <h3 id="draft-h">Supplier query</h3>
       <p aria-live="polite">
         <StatusPill
@@ -70,36 +128,67 @@ export function DraftEditor({
       </p>
       {status === 'stale' ? <p className="note note-error">Relevant evidence changed after this draft was prepared. Review the new evidence and approve again.</p> : null}
       <Field label="Draft text">
-        {(id) => <textarea id={id} rows={6} value={text} readOnly={readOnly} onChange={(e) => setText(e.target.value)} />}
+        {(id) => <textarea id={id} ref={areaRef} rows={6} value={text} readOnly={readOnly || approving} onChange={(e) => setText(e.target.value)} />}
       </Field>
-      <p className="muted">Cited evidence: {draft.evidence_ids.join(', ') || 'none'}</p>
-      {readOnly ? <ReadOnlyNote /> : (
+      <p className="muted">
+        {draft.evidence_ids.length
+          ? `Based on ${draft.evidence_ids.length} piece${draft.evidence_ids.length === 1 ? '' : 's'} of evidence from the invoice and purchase order.`
+          : 'Not based on any recorded evidence.'}
+      </p>
+      {draft.evidence_ids.length ? (
+        <details className="tech">
+          <summary>Technical references</summary>
+          <p className="small">Cited evidence: {draft.evidence_ids.join(', ')}</p>
+        </details>
+      ) : null}
+      {status === 'ready_for_manual_sending' && !readOnly ? (
+        <p className="note note-pending">If you change the text of an approved message and save it, the approval is cancelled. You would need to approve it again.</p>
+      ) : null}
+      {readOnly ? null : approving ? (
+        <ConfirmStep
+          label="Confirm approval" title="Approve this message for manual sending?" confirmLabel="Confirm approval" busyLabel="Approving…"
+          busy={approve.busy} onBack={back.goBack}
+        >
+          <blockquote className="draft-preview">{text}</blockquote>
+          <p>Pecunia does not send it. You send it yourself. Approving does not settle the invoice difference and does not release the commission hold.</p>
+        </ConfirmStep>
+      ) : (
         <div className="actions">
           <button type="submit" disabled={!dirty || save.busy}>{save.busy ? 'Saving…' : 'Save draft'}</button>
-          <button type="button" className="primary" disabled={dirty || approve.busy || status === 'ready_for_manual_sending' || !text.trim()} onClick={onApprove}>
-            {approve.busy ? 'Approving…' : 'Approve draft'}
+          <button type="button" className="primary" ref={back.reviewRef} disabled={dirty || approve.busy || status === 'ready_for_manual_sending' || !text.trim()} onClick={() => setApproving(true)}>
+            Approve draft
           </button>
+          <button type="button" disabled={!text.trim()} onClick={copy}>Copy message</button>
         </div>
       )}
+      <p ref={messageRef} tabIndex={-1} aria-live="polite" className="live-note">{message}</p>
       {dirty && !readOnly ? <p className="muted">Save your edits before approving.</p> : null}
       {status === 'ready_for_manual_sending' ? (
-        <p className="note note-ok" role="status">
+        <p className="note note-ok">
           Approved text recorded{draft.approved_by ? ` by ${draft.approved_by}` : ''}. Pecunia does not send it. The mismatch stays open and the commission stays held.
         </p>
       ) : (
         <p className="muted">Approval prepares the text for manual sending.</p>
       )}
+      <LiveNote text={reopen.updatedText} />
       <ErrorNote error={save.error} onRetry={onReload} />
-      <ErrorNote error={approve.error} onRetry={onReload} />
+      <ErrorNote error={approve.error} onRetry={reopen.reopen} />
     </form>
   );
 }
 
 // ---------------------------------------------------------------- decision result
-/** After saving: a plain confirmation, what is left to do, and the technical record behind a disclosure. */
-export function DecisionResult({ d, caseId }: { d: DecisionRecord; caseId?: string }) {
+/**
+ * After saving: a plain confirmation, what the decision did, what is left to do, and the technical record
+ * behind a disclosure. Focus moves here (the focused button is gone) and the message is filled in after
+ * the live region exists, so it is announced.
+ */
+export function DecisionResult({ d, caseId, lines }: { d: DecisionRecord; caseId?: string; lines?: string[] }) {
   const [cases, setCases] = useState<ReviewCaseSummary[] | null>(null);
+  const [shown, setShown] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
   const current = caseId ?? d.case_id;
+  useEffect(() => { setShown(true); ref.current?.focus(); }, []);
   useEffect(() => {
     let live = true;
     // Best effort: the confirmation stands on its own if the queue cannot be read.
@@ -107,9 +196,17 @@ export function DecisionResult({ d, caseId }: { d: DecisionRecord; caseId?: stri
     return () => { live = false; };
   }, [d.decision_id]);
   const rest = cases ? otherOpenCases(cases, current) : null;
+  const what = lines ?? (d.kind === 'pickup_resolution' ? [] : [decisionSummary(d)]);
   return (
-    <div className="note note-ok" role="status">
-      <p><strong>Saved.</strong>{rest ? ` ${remainingText(rest.count)}` : ''}</p>
+    <div className="note note-ok result" tabIndex={-1} ref={ref}>
+      <div role="status" aria-live="polite">
+        {shown ? (
+          <>
+            <p><strong>Saved.</strong>{rest ? ` ${remainingText(rest.count)}` : ''}</p>
+            {what.length ? <ul className="result-lines">{what.map((l) => <li key={l}>{l}</li>)}</ul> : null}
+          </>
+        ) : null}
+      </div>
       <p className="result-links">
         <Link to="/">Back to the review queue</Link>
         {rest?.next ? <Link to={`/reviews/${encodeURIComponent(rest.next.id)}`}>Next case: {rest.nextLabel} →</Link> : null}
@@ -127,8 +224,11 @@ export function DecisionResult({ d, caseId }: { d: DecisionRecord; caseId?: stri
 
 // ---------------------------------------------------------------- pickup
 export function PickupForm({
-  caseId, claims, dependencyRevision, readOnly, onDone, onReload,
-}: { caseId: string; claims: Claim[]; dependencyRevision: string; readOnly: boolean; onDone: () => void; onReload?: () => void }) {
+  caseId, claims, dependencyRevision, readOnly, onDone, onReload, replaces,
+}: {
+  caseId: string; claims: Claim[]; dependencyRevision: string; readOnly: boolean; onDone: () => void; onReload?: () => void;
+  replaces?: DecisionRecord | null;
+}) {
   const first = claims[0];
   // The reader picks one of the claims already on screen (or enters another time).
   const [choice, setChoice] = useState<string>('');
@@ -137,8 +237,19 @@ export function PickupForm({
   const [tz, setTz] = useState(first?.timezone ?? 'Europe/Paris');
   const [note, setNote] = useState('');
   const [step, setStep] = useState<'choose' | 'confirm'>('choose');
+  const [lost, setLost] = useState(false);
   const act = useAction();
   const [done, setDone] = useState<DecisionRecord | null>(null);
+  const back = useBackToReview(() => setStep('choose'));
+  const { reopen, updatedText } = useReopen(act, () => setStep('choose'), onReload);
+  // If the evidence is re-read and the claim the reader chose is gone, say so and start the choice again.
+  useEffect(() => {
+    if (choice && choice !== 'other' && !claims.some((c) => c.claim_id === choice)) {
+      setChoice('');
+      setStep('choose');
+      setLost(true);
+    }
+  }, [claims, choice]);
   const chosen = claims.find((c) => c.claim_id === choice);
   const value = choice === 'other'
     ? { date, time, timezone: tz }
@@ -148,39 +259,41 @@ export function PickupForm({
   const cited = claims.flatMap((c) => c.evidence_ids);
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!valid || !value) return;
+    if (!valid || !value || step !== 'confirm') return;
     const rationale = note.trim() || (chosen ? `Chose the ${chosen.source_label} time after reviewing both claims.` : 'Entered a different time after reviewing both claims.');
     const body: DecisionBody = { kind: 'pickup_resolution', approved_value: value, evidence_ids: cited, rationale, dependency_revision: dependencyRevision };
     const r = await act.run(() => api.decide(caseId, body));
     if (r) { setDone(r); onDone(); }
   }
-  if (readOnly) return <ReadOnlyNote />;
+  if (readOnly) return null; // the page's context bar already says this view is read-only
   const when = value ? claimWhen(value) : '';
   if (done) {
     return (
       <div aria-labelledby="pickup-h">
         <h3 id="pickup-h">Pickup confirmed</h3>
-        <p className="note note-ok" role="status"><strong>Pickup is confirmed as {when}.</strong> The other claim stays on record.</p>
-        <DecisionResult d={done} caseId={caseId} />
+        <p className="note note-ok"><strong>Pickup is confirmed as {when}.</strong> The other claim stays on record.</p>
+        <DecisionResult key={done.decision_id} d={done} caseId={caseId} />
       </div>
     );
   }
+  const statusText = [updatedText, lost ? 'The pickup time you chose is no longer one of the claims on record, so nothing is chosen now. Please choose again.' : ''].filter(Boolean).join(' ');
   return (
     <form onSubmit={submit} aria-labelledby="pickup-h">
       <h3 id="pickup-h">Which pickup time is right?</h3>
       <p className="muted">Until you decide, the pickup stays unconfirmed. This only confirms the pickup time. It does not approve the supplier invoice or release the commission hold.</p>
-      {step === 'choose' ? (
+      <LiveNote text={statusText} />
+      {step === 'choose' || !valid ? (
         <>
           <fieldset className="choices">
             <legend>Choose one</legend>
             {claims.map((c) => (
               <label key={c.claim_id} className="choice">
-                <input type="radio" name="pickup-choice" value={c.claim_id} checked={choice === c.claim_id} onChange={() => setChoice(c.claim_id)} />
+                <input type="radio" name="pickup-choice" value={c.claim_id} checked={choice === c.claim_id} onChange={() => { setChoice(c.claim_id); setLost(false); }} />
                 <span><strong>{claimWhen(c)}</strong><span className="muted"> · {c.source_label}</span></span>
               </label>
             ))}
             <label className="choice">
-              <input type="radio" name="pickup-choice" value="other" checked={choice === 'other'} onChange={() => setChoice('other')} />
+              <input type="radio" name="pickup-choice" value="other" checked={choice === 'other'} onChange={() => { setChoice('other'); setLost(false); }} />
               <span><strong>A different time</strong></span>
             </label>
           </fieldset>
@@ -188,19 +301,25 @@ export function PickupForm({
             <div className="form-row">
               <Field label="Date">{(id) => <input id={id} type="date" value={date} onChange={(e) => setDate(e.target.value)} required />}</Field>
               <Field label="Time">{(id) => <input id={id} type="time" value={time} onChange={(e) => setTime(e.target.value)} required />}</Field>
-              <Field label="Timezone" hint="For example Europe/Paris">{(id) => <input id={id} value={tz} onChange={(e) => setTz(e.target.value)} required />}</Field>
+              <Field label="Timezone" hint="The place where the pickup happens. Paris time is Europe/Paris.">
+                {(id) => (
+                  <select id={id} value={tz} onChange={(e) => setTz(e.target.value)} required>
+                    {zoneOptions(tz).map((z) => <option key={z.value} value={z.value}>{z.label}</option>)}
+                  </select>
+                )}
+              </Field>
             </div>
           ) : null}
           <Field label="Note (optional)">{(id) => <textarea id={id} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
           {!valid ? <p className="muted">Choose a time to continue.</p> : null}
-          <button type="button" className="primary" disabled={!valid} onClick={() => setStep('confirm')}>Review your choice</button>
+          <button type="button" className="primary" ref={back.reviewRef} disabled={!valid} onClick={() => setStep('confirm')}>Review your choice</button>
         </>
       ) : (
-        <ConfirmStep label="Confirm pickup time" title={`Confirm the pickup as ${when}?`} confirmLabel="Confirm pickup time" busyLabel="Saving…" busy={act.busy} onBack={() => setStep('choose')}>
+        <ConfirmStep label="Confirm pickup time" title={`Confirm the pickup as ${when}?`} confirmLabel="Confirm pickup time" busyLabel="Saving…" busy={act.busy} onBack={back.goBack} replaces={replaces}>
           <p>{chosen ? `This follows the ${chosen.source_label}.` : 'This is a time you entered yourself.'} Both claims were reviewed, and both stay on record.</p>
         </ConfirmStep>
       )}
-      <ErrorNote error={act.error} onRetry={onReload} />
+      <ErrorNote error={act.error} onRetry={reopen} />
     </form>
   );
 }
@@ -231,8 +350,10 @@ export function Excerpts({ items }: { items: Evidence[] }) {
 
 // ---------------------------------------------------------------- cited decisions (unit meaning, identity)
 export function CitedDecision({
-  caseId, kind, evidenceOptions, evidence, dependencyRevision, readOnly, onDone, onReload, lines, candidates, submitLabel, intro,
+  caseId, kind, evidenceOptions, evidence, dependencyRevision, readOnly, onDone, onReload, lines, candidates, submitLabel, intro, replaces,
 }: {
+  /** The decision this one would replace, when the case is already decided. */
+  replaces?: DecisionRecord | null;
   caseId: string; kind: 'unit_meaning_case' | 'identity_mapping'; evidenceOptions: { id: string; label: string }[];
   /** Unit meaning cites every excerpt shown, so the reader never ticks evidence references. */
   evidence?: Evidence[];
@@ -247,8 +368,17 @@ export function CitedDecision({
   const [cand, setCand] = useState('');
   const [done, setDone] = useState<DecisionRecord | null>(null);
   const [step, setStep] = useState<'edit' | 'confirm'>('edit');
+  const [resultLines, setResultLines] = useState<string[] | undefined>(undefined);
   const act = useAction();
-  if (readOnly) return <ReadOnlyNote />;
+  const back = useBackToReview(() => setStep('edit'));
+  const { reopen, updatedText } = useReopen(act, () => setStep('edit'), onReload);
+  // Once a line has been decided it leaves the list; move the selection to one that is still open.
+  const lineKey = (lines ?? []).map((l) => l.line_id).join('|');
+  useEffect(() => {
+    if (!isUnit && lines && !lines.some((l) => l.line_id === line)) setLine(lines[0]?.line_id ?? '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lineKey]);
+  if (readOnly) return null; // the page's context bar already says this view is read-only
   const lineCands = lines?.find((l) => l.line_id === line)?.candidates ?? candidates ?? [];
   const unitCited = (evidence ?? []).map((e) => e.evidence_id).concat(evidence ? [] : evidenceOptions.map((o) => o.id));
   const allCited = isUnit ? unitCited : cited;
@@ -265,10 +395,18 @@ export function CitedDecision({
       ? { kind: 'unit_meaning_case', evidence_ids: allCited, rationale, dependency_revision: dependencyRevision }
       : { kind: 'identity_mapping', line_id: line, candidate_id: cand, evidence_ids: allCited, rationale, dependency_revision: dependencyRevision };
     const r = await act.run(() => api.decide(caseId, body));
-    if (r) { setDone(r); setStep('edit'); onDone(); }
+    if (r) {
+      setDone(r); setStep('edit');
+      if (!isUnit) {
+        // Ready for the next ambiguous line without reloading the page.
+        setResultLines([`Line ${line} now belongs to order ${candidateOrder(chosenCand, cand)}.`]);
+        setWhy(''); setCited([]); setCand('');
+      }
+      onDone();
+    }
   }
   const reviewButton = (
-    <button type="button" className="primary" disabled={!valid || act.busy || !!done} onClick={() => setStep('confirm')}>Review your choice</button>
+    <button type="button" className="primary" ref={back.reviewRef} disabled={!valid || act.busy || (isUnit && !!done)} onClick={() => setStep('confirm')}>Review your choice</button>
   );
   if (isUnit) {
     return (
@@ -296,7 +434,7 @@ export function CitedDecision({
               <p className="muted">{allCited.length === 0 ? 'There is no excerpt to base a decision on yet.' : 'Choose what one unit means to continue.'}</p>
             ) : null}
             {confirming ? (
-              <ConfirmStep label={`Confirm: ${submitLabel}`} title={`Record that ${meaning === 'vehicle' ? 'one unit is one vehicle' : 'one unit is one traveler'}?`} confirmLabel={submitLabel} busyLabel="Recording…" busy={act.busy} onBack={() => setStep('edit')}>
+              <ConfirmStep label={`Confirm: ${submitLabel}`} title={`Record that ${meaning === 'vehicle' ? 'one unit is one vehicle' : 'one unit is one traveler'}?`} confirmLabel={submitLabel} busyLabel="Recording…" busy={act.busy} onBack={back.goBack} replaces={replaces}>
                 <p>
                   You are about to resolve this case. This corrects this case only. It does not create a reusable rule
                   {meaning === 'vehicle' ? ', and you can propose one afterwards' : ''}.
@@ -306,48 +444,55 @@ export function CitedDecision({
             ) : reviewButton}
           </>
         )}
-        <ErrorNote error={act.error} onRetry={onReload} />
+        <LiveNote text={updatedText} />
+        <ErrorNote error={act.error} onRetry={reopen} />
         {done ? (
           <>
-            <DecisionResult d={done} caseId={caseId} />
+            <DecisionResult key={done.decision_id} d={done} caseId={caseId} />
             {meaning === 'vehicle' ? <p><Link to={`/memory?decision=${encodeURIComponent(done.decision_id)}&evidence=${encodeURIComponent(done.evidence_ids.join(','))}`}>Propose a reusable rule from this decision</Link></p> : null}
           </>
         ) : null}
       </form>
     );
   }
+  const noneLeft = !!lines && lines.length === 0;
   return (
     <form onSubmit={submit}>
       <h3>{submitLabel}</h3>
       {intro ? <p className="muted">{intro}</p> : null}
-      <div className="form-row">
-        <Field label="Line">{(id) => <select id={id} value={line} onChange={(e) => { setLine(e.target.value); setCand(''); }}>{lines?.map((l) => <option key={l.line_id} value={l.line_id}>{l.label}</option>)}</select>}</Field>
-        <Field label="Reviewed identity">{(id) => (
-          <select id={id} value={cand} onChange={(e) => setCand(e.target.value)} required>
-            <option value="">Choose a candidate</option>
-            {lineCands.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-          </select>
-        )}</Field>
-      </div>
-      <EvidenceChecks legend="Evidence citations" options={evidenceOptions} selected={cited} onChange={setCited} />
-      <Field label="Rationale">{(id) => <textarea id={id} rows={3} value={why} onChange={(e) => setWhy(e.target.value)} required />}</Field>
-      {!valid ? (
-        <p className="muted">
-          To continue: {[
-            !cited.length && 'tick the evidence you relied on',
-            !cand && 'choose the identity',
-            !why.trim() && 'write a short reason',
-          ].filter(Boolean).join(', ')}.
-        </p>
-      ) : null}
-      {confirming ? (
-        <ConfirmStep label={`Confirm: ${submitLabel}`} title={`${submitLabel}?`} confirmLabel={submitLabel} busyLabel="Recording…" busy={act.busy} onBack={() => setStep('edit')}>
-          <p>You are about to record that line {line}{chosenLine ? ` (${chosenLine.label})` : ''} is {chosenCand?.label ?? cand}. No other line changes.</p>
-          <p>It will be recorded with {cited.length} piece{cited.length === 1 ? '' : 's'} of evidence: {cited.join(', ')}. Your reason: {why.trim()}</p>
-        </ConfirmStep>
-      ) : reviewButton}
-      <ErrorNote error={act.error} onRetry={onReload} />
-      {done ? <DecisionResult d={done} caseId={caseId} /> : null}
+      {noneLeft ? <p className="muted">Every line on this invoice that could belong to more than one order now has a reviewed identity.</p> : (
+        <>
+          <div className="form-row">
+            <Field label="Line">{(id) => <select id={id} value={line} onChange={(e) => { setLine(e.target.value); setCand(''); }}>{lines?.map((l) => <option key={l.line_id} value={l.line_id}>{l.label}</option>)}</select>}</Field>
+            <Field label="Reviewed identity">{(id) => (
+              <select id={id} value={cand} onChange={(e) => setCand(e.target.value)} required>
+                <option value="">Choose a candidate</option>
+                {lineCands.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            )}</Field>
+          </div>
+          <EvidenceChecks legend="Evidence citations" options={evidenceOptions} selected={cited} onChange={setCited} />
+          <Field label="Reason for this identity">{(id) => <textarea id={id} rows={3} value={why} onChange={(e) => setWhy(e.target.value)} required />}</Field>
+          {!valid ? (
+            <p className="muted">
+              To continue: {[
+                !cited.length && 'tick the evidence you relied on',
+                !cand && 'choose the identity',
+                !why.trim() && 'write a short reason',
+              ].filter(Boolean).join(', ')}.
+            </p>
+          ) : null}
+          {confirming ? (
+            <ConfirmStep label={`Confirm: ${submitLabel}`} title={`${submitLabel}?`} confirmLabel={submitLabel} busyLabel="Recording…" busy={act.busy} onBack={back.goBack} replaces={replaces}>
+              <p>You are about to record that line {line}{chosenLine ? ` (${chosenLine.label})` : ''} is {chosenCand?.label ?? cand}. No other line changes.</p>
+              <p>It will be recorded with {cited.length} piece{cited.length === 1 ? '' : 's'} of evidence: {cited.join(', ')}. Your reason: {why.trim()}</p>
+            </ConfirmStep>
+          ) : reviewButton}
+        </>
+      )}
+      <LiveNote text={updatedText} />
+      <ErrorNote error={act.error} onRetry={reopen} />
+      {done ? <DecisionResult key={done.decision_id} d={done} caseId={caseId} lines={resultLines} /> : null}
     </form>
   );
 }
@@ -381,18 +526,28 @@ export function checkAllocation(bill: GroupedBill, inputs: Record<string, Alloca
 }
 
 export function AllocationForm({
-  caseId, bill, evidenceIds, dependencyRevision, readOnly, onDone, onReload,
-}: { caseId: string; bill: GroupedBill; evidenceIds: string[]; dependencyRevision: string; readOnly: boolean; onDone: () => void; onReload?: () => void }) {
+  caseId, bill, evidenceIds, dependencyRevision, readOnly, onDone, onReload, replaces,
+}: {
+  caseId: string; bill: GroupedBill; evidenceIds: string[]; dependencyRevision: string; readOnly: boolean; onDone: () => void; onReload?: () => void;
+  replaces?: DecisionRecord | null;
+}) {
   const [inputs, setInputs] = useState<Record<string, AllocationInput>>(() =>
     Object.fromEntries(bill.lines.map((l) => [l.line_id, { order: l.candidates.length === 1 ? l.candidates[0].id : '', amount: l.total_cents !== null ? (l.total_cents / 100).toFixed(2) : '' }])),
   );
   const [why, setWhy] = useState('');
+  const [touched, setTouched] = useState(false);
   const [done, setDone] = useState<DecisionRecord | null>(null);
+  const [resultLines, setResultLines] = useState<string[]>([]);
   const [step, setStep] = useState<'edit' | 'confirm'>('edit');
   const act = useAction();
+  const back = useBackToReview(() => setStep('edit'));
+  const { reopen, updatedText } = useReopen(act, () => setStep('edit'), onReload);
   const check = checkAllocation(bill, inputs);
-  if (readOnly) return <ReadOnlyNote />;
+  if (readOnly) return null; // the page's context bar already says this view is read-only
   const confirming = step === 'confirm' && check.ok && !!why.trim();
+  const status = allocationStatus(bill, inputs, check, parseEuroToCents);
+  const change = (lineId: string, patch: Partial<AllocationInput>) => { setTouched(true); setInputs({ ...inputs, [lineId]: { ...inputs[lineId], ...patch } }); };
+  const orderOf = (l: GroupedBill['lines'][number]) => candidateOrder(l.candidates.find((c) => c.id === inputs[l.line_id].order), inputs[l.line_id].order);
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!check.ok || !why.trim() || !confirming) return;
@@ -401,41 +556,40 @@ export function AllocationForm({
       allocations: bill.lines.map((l) => ({ line_id: l.line_id, order_id: inputs[l.line_id].order, amount_cents: parseEuroToCents(inputs[l.line_id].amount) as number })),
       evidence_ids: evidenceIds, rationale: why.trim(), dependency_revision: dependencyRevision,
     };
+    const lines = bill.lines.map((l) => costLine(parseEuroToCents(inputs[l.line_id].amount), orderOf(l)));
     const r = await act.run(() => api.decide(caseId, body));
-    if (r) { setDone(r); setStep('edit'); onDone(); }
+    if (r) { setResultLines(lines); setDone(r); setStep('edit'); onDone(); }
   }
   return (
     <form onSubmit={submit} aria-labelledby="alloc-h">
       <h3 id="alloc-h">Allocation approval</h3>
-      <p className="muted">Until the whole allocation is approved, no part of {bill.invoice_id} is recognised as invoice cost.</p>
+      <p className="muted">Until the whole split is approved, none of {bill.invoice_id} counts as supplier cost on any order. Orders with only one possible match are filled in for you.</p>
       {bill.lines.map((l) => (
-        <fieldset key={l.line_id}>
+        <fieldset key={l.line_id} className="alloc-line">
           <legend>{l.line_id}: {l.label} (line total {formatMoney(l.total_cents)})</legend>
           <div className="form-row">
             <Field label={`${l.line_id} target order`}>
               {(id) => (
-                <select id={id} value={inputs[l.line_id].order} onChange={(e) => setInputs({ ...inputs, [l.line_id]: { ...inputs[l.line_id], order: e.target.value } })}>
+                <select id={id} value={inputs[l.line_id].order} onChange={(e) => change(l.line_id, { order: e.target.value })}>
                   <option value="">Choose</option>
                   {l.candidates.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
                 </select>
               )}
             </Field>
             <Field label={`${l.line_id} amount (EUR)`}>
-              {(id) => <input id={id} inputMode="decimal" value={inputs[l.line_id].amount} onChange={(e) => setInputs({ ...inputs, [l.line_id]: { ...inputs[l.line_id], amount: e.target.value } })} />}
+              {(id) => <input id={id} inputMode="decimal" value={inputs[l.line_id].amount} onChange={(e) => change(l.line_id, { amount: e.target.value })} />}
             </Field>
           </div>
         </fieldset>
       ))}
-      <div role="status" aria-live="polite" className={check.ok ? 'note note-ok' : 'note note-error'}>
-        <p>
-          Allocated {formatMoney(check.sumCents)} of {formatMoney(bill.document_total_cents)} · Remaining {formatMoney(check.remainingCents)} ·{' '}
-          {check.ok ? 'Conserved' : 'Does not conserve'}
-        </p>
-        {check.ok ? null : <ul>{check.errors.map((m) => <li key={m}>{m}</li>)}</ul>}
+      <div className={`note ${touched || why.trim() ? (status.tone === 'ok' ? 'note-ok' : 'note-error') : 'note-pending'}`}>
+        <p className="muted">Your split so far: {formatMoney(check.sumCents)}. Document total: {formatMoney(bill.document_total_cents)}.</p>
+        <p role="status" aria-live="polite" className="alloc-status"><strong>{status.text}</strong></p>
+        {!touched && !why.trim() ? <p className="muted">The amounts are filled in from the invoice. Check them before you approve.</p> : null}
       </div>
-      <Field label="Rationale">{(id) => <textarea id={id} rows={2} value={why} onChange={(e) => setWhy(e.target.value)} />}</Field>
+      <Field label="Reason for this split">{(id) => <textarea id={id} rows={2} value={why} onChange={(e) => setWhy(e.target.value)} />}</Field>
       {confirming ? (
-        <ConfirmStep label="Confirm allocation" title={`Approve this split of ${bill.invoice_id}?`} confirmLabel="Approve allocation" busyLabel="Recording…" busy={act.busy} onBack={() => setStep('edit')}>
+        <ConfirmStep label="Confirm allocation" title={`Approve this split of ${bill.invoice_id}?`} confirmLabel="Approve allocation" busyLabel="Recording…" busy={act.busy} onBack={back.goBack} replaces={replaces}>
           <p>You are about to approve how the {formatMoney(bill.document_total_cents)} document total of {bill.invoice_id} is split across orders:</p>
           <ul>
             {bill.lines.map((l) => (
@@ -444,21 +598,25 @@ export function AllocationForm({
               </li>
             ))}
           </ul>
-          <p>Together that is {formatMoney(check.sumCents)}, the full document total. Once approved, this split is what counts as invoice cost on those orders. Your reason: {why.trim()}</p>
+          <p>Together that is {formatMoney(check.sumCents)}, the full document total. Once approved, this split is what counts as supplier cost on those orders. Your reason: {why.trim()}</p>
         </ConfirmStep>
       ) : (
-        <button type="button" className="primary" disabled={!check.ok || !why.trim() || act.busy || !!done} onClick={() => setStep('confirm')}>Review your choice</button>
+        <button type="button" className="primary" ref={back.reviewRef} disabled={!check.ok || !why.trim() || act.busy || !!done} onClick={() => setStep('confirm')}>Review your choice</button>
       )}
-      <ErrorNote error={act.error} onRetry={onReload} />
-      {done ? <DecisionResult d={done} caseId={caseId} /> : null}
+      <LiveNote text={updatedText} />
+      <ErrorNote error={act.error} onRetry={reopen} />
+      {done ? <DecisionResult key={done.decision_id} d={done} caseId={caseId} lines={resultLines} /> : null}
     </form>
   );
 }
 
 // ---------------------------------------------------------------- duplicate / bundle
 export function ClassifyForm({
-  caseId, items, evidenceIds, dependencyRevision, readOnly, onDone, onReload,
-}: { caseId: string; items: ClassificationItem[]; evidenceIds: string[]; dependencyRevision: string; readOnly: boolean; onDone: () => void; onReload?: () => void }) {
+  caseId, items, evidenceIds, dependencyRevision, readOnly, onDone, onReload, replaces,
+}: {
+  caseId: string; items: ClassificationItem[]; evidenceIds: string[]; dependencyRevision: string; readOnly: boolean; onDone: () => void; onReload?: () => void;
+  replaces?: DecisionRecord | null;
+}) {
   // The reader chooses in plain words; the API still receives the same four classes.
   const initial = useRef<Record<string, Classification | ''>>(Object.fromEntries(items.map((i) => [i.id, i.approved_class ?? i.suggested ?? ''])));
   const [choices, setChoices] = useState<Record<string, RowChoice | ''>>(() => Object.fromEntries(items.map((i) => [i.id, choiceOfClass(initial.current[i.id])])));
@@ -466,7 +624,9 @@ export function ClassifyForm({
   const [done, setDone] = useState<DecisionRecord | null>(null);
   const [step, setStep] = useState<'edit' | 'confirm'>('edit');
   const act = useAction();
-  if (readOnly) return <ReadOnlyNote />;
+  const back = useBackToReview(() => setStep('edit'));
+  const { reopen, updatedText } = useReopen(act, () => setStep('edit'), onReload);
+  if (readOnly) return null; // the page's context bar already says this view is read-only
   const complete = items.every((i) => choices[i.id]);
   const classes = classesFromChoices(items, choices, initial.current);
   const effect = classifyEffect(items, classes);
@@ -511,16 +671,17 @@ export function ClassifyForm({
       <Field label="Note (optional)">{(id) => <textarea id={id} rows={2} value={why} onChange={(e) => setWhy(e.target.value)} />}</Field>
       {!complete ? <p className="muted">To continue: choose an option for every row.</p> : null}
       {confirming ? (
-        <ConfirmStep label="Confirm classification" title="Approve this classification?" confirmLabel="Approve classification" busyLabel="Recording…" busy={act.busy} onBack={() => setStep('edit')}>
+        <ConfirmStep label="Confirm classification" title="Approve this classification?" confirmLabel="Approve classification" busyLabel="Recording…" busy={act.busy} onBack={back.goBack} replaces={replaces}>
           <p>You are about to record how each row is treated:</p>
           <ul>{items.map((i) => <li key={i.id}>{rowTitle(items, i)}: {choiceLabel(choices[i.id])}</li>)}</ul>
           <p>{effectLine('Counted', effect.counted, effect.countedCents)} {effectLine('Not counted', effect.excluded, effect.excludedCents)} No row is deleted.{why.trim() ? ` Your note: ${why.trim()}` : ''}</p>
         </ConfirmStep>
       ) : (
-        <button type="button" className="primary" disabled={!complete || act.busy || !!done} onClick={() => setStep('confirm')}>Review your choice</button>
+        <button type="button" className="primary" ref={back.reviewRef} disabled={!complete || act.busy || !!done} onClick={() => setStep('confirm')}>Review your choice</button>
       )}
-      <ErrorNote error={act.error} onRetry={onReload} />
-      {done ? <DecisionResult d={done} caseId={caseId} /> : null}
+      <LiveNote text={updatedText} />
+      <ErrorNote error={act.error} onRetry={reopen} />
+      {done ? <DecisionResult key={done.decision_id} d={done} caseId={caseId} /> : null}
     </form>
   );
 }

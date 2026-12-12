@@ -21,8 +21,12 @@ cd ../frontend && npm ci && npm run build   # frontend/dist
 | `PECUNIA_ORIGIN` | public origin (test-link URLs; Firecrawl portal origin) | `http://127.0.0.1:8000` |
 | `PECUNIA_BIND` | listen address | `127.0.0.1:8000` |
 | `PECUNIA_DEMO_CODES` | `booking:code,...` verification codes | `4471:012345` |
-| `PECUNIA_CAPTURE_MODE` | `simulated` (fetches this server's own `/merchant/*`) or `firecrawl` | `simulated` |
-| `FIRECRAWL_API_KEY` | needed for `firecrawl` mode (unrun) | none |
+| `PECUNIA_CAPTURE_MODE` | `platform_api` (structured JSON from this server's own simulated `/platform-api/v1/*`), `simulated` (fetches this server's own HTML `/merchant/*` pages) or `firecrawl` (live; not yet a clean run) | `platform_api` |
+| `PECUNIA_PLATFORM_API_KEY` | `X-Platform-Key` the simulated platform API accepts (and that `platform_api` capture sends) | `demo-platform-key` |
+| `PECUNIA_AGENT_INTERVAL_SECONDS` | base period of the pull-agent scheduler (`0` turns auto-run off; manual Run now still works). Each agent runs every 1, 2, 3 or 6 periods; the Firecrawl cross-check starts paused and is never run live by the scheduler | `300` |
+| `PECUNIA_TOURISM_SITE` | directory of the static competitor catalogue served at `/catalogue/` | `../catalogue-site` or `catalogue-site` |
+| `PECUNIA_COMPETITOR_CONFIG` | competitor sources and reviewed product mappings (`catalogue-site/competitor-sources.json`); without it the competitor agent is skipped | found beside the working directory, else unset |
+| `FIRECRAWL_API_KEY` | needed for `firecrawl` mode (live capture has not yet completed a clean run) | none |
 | `PECUNIA_FRONTEND_DIST` | built dashboard | `frontend/dist` if present |
 | `PECUNIA_GATEWAY_URL` + `PECUNIA_GATEWAY_TOKEN` | use an already running gateway | unset: the server starts one in `<data>/graph` |
 | `PECUNIA_EVAL_DATE` | date for settlement due states | `2026-12-12` |
@@ -49,6 +53,14 @@ Option B: just run `backend/target/debug/pecunia`; it starts the bundled gateway
 ## 4. Open the dashboard
 
 Browse to `http://127.0.0.1:8000/`, sign in with `PECUNIA_OPERATOR_KEY`. The synthetic merchant pages are at `/merchant/orders`, `/merchant/bookings` and `/merchant/settlements`.
+
+### Demo scripts (`demo/`)
+
+`demo/reset.sh` starts a clean demo on a fresh data directory (default port 8000; it refuses if something already listens there, so use `--port 8123` next to a running server, and it never stops processes it did not start). It builds if needed, starts the server in `platform_api` mode with a 30 s agent interval, waits for `/health`, ingests the baseline and `reseller_tourism`, lets the free simulated competitor baseline seed, and prints the URLs. `--dry-run` changes nothing; `--stop --port N` stops only the server it started. `demo/advance.sh` applies the next scripted drift on the platform API (`POST /platform-api/v1/_demo/advance`, operator key; ticks 1 to 3, `_demo/reset` rewinds) and regenerates the run's private copy of the competitor catalogue. `demo/refresh.sh` re-pulls the competitor listings (free when simulated). The talk track and pre-flight checklist are in `demo/DEMO.md`.
+
+### Pull agents and the sources overview
+
+The server runs pull agents in the background (`GET /api/agents`, `GET /api/agents/runs`, `POST /api/agents/{id}/run` with an `Idempotency-Key`, `POST /api/agents/{id}/pause`) and `GET /api/sources/overview` summarises the sources. They are shown in the dashboard at `/agents` and `/sources`. A run goes through the same code as `POST /api/admin/ingest`; a failed pull records a failed source and publishes nothing, so the graph stays on the last good snapshot.
 
 Run of show from `/ingest`: baseline, late_invoice, (review, draft, decisions), grouped_invoice after approving the rule, supplier_clarification. From a shell:
 

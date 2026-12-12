@@ -46,10 +46,17 @@ pub fn build_app(st: AppState) -> Router {
         .route("/merchant/{page}", get(merchant))
         .route("/reseller/{page}", get(reseller))
         .route("/api/tourism/bookings", get(tourism_bookings))
+        .route("/api/agents", get(crate::agents::list))
+        .route("/api/agents/runs", get(crate::agents::runs))
+        .route("/api/agents/{id}/run", post(crate::agents::run))
+        .route("/api/agents/{id}/pause", post(crate::agents::pause))
+        .route("/api/sources/overview", get(crate::agents::overview))
         .route("/api/{*rest}", any(api_not_found));
     // Operator writes that carry transcript text may be larger than application bodies.
     let ingest_route = Router::new().route("/api/admin/ingest", post(ingest)).layer(axum::extract::DefaultBodyLimit::max(TRANSCRIPT_BODY_LIMIT));
     let mut app = app.merge(ingest_route);
+    // Simulated platform API (JSON twin of the merchant and reseller pages) and its scripted drift.
+    let mut app = app.merge(crate::platform_api::routes());
     // The standalone competitor catalogue: static HTML pages generated on disk (no browser script), under /catalogue/.
     let site = st.settings.tourism_site.clone().filter(|d| d.join("index.html").exists());
     if let Some(d) = site {

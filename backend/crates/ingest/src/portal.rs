@@ -345,9 +345,122 @@ fn render_settlements() -> String {
     page("settlements", "Settlements", &table("records", "Settlements", &headers, rows))
 }
 
+// ---------------------------------------------------------------------------
+// Structured rows for the simulated platform API (JSON twin of the HTML pages)
+// ---------------------------------------------------------------------------
+
+pub type JsonRecord = serde_json::Map<String, serde_json::Value>;
+
+/// One platform API resource: the same fixture rows as the HTML page of `path`, as JSON records
+/// with the page's column names (money as integer cents, absent values as null, `updated_at` per row).
+pub struct PlatformRows {
+    pub records: Vec<JsonRecord>,
+    /// Only for `/merchant/orders`.
+    pub reference_offers: Vec<JsonRecord>,
+}
+
+fn rec(v: serde_json::Value) -> JsonRecord {
+    match v {
+        serde_json::Value::Object(m) => m,
+        _ => unreachable!("record literal"),
+    }
+}
+
+/// Rows behind `path` (one of the five fixed portal paths), or `None`.
+pub fn platform_rows(path: &str) -> Option<PlatformRows> {
+    use serde_json::json;
+    let (records, reference_offers): (Vec<JsonRecord>, Vec<JsonRecord>) = match path {
+        "/merchant/orders" => (
+            src::ORDERS
+                .iter()
+                .map(|o| {
+                    rec(json!({"platform": src::PLATFORM, "order_ref": o.order_ref, "customer_ref": o.customer_ref, "status": o.status,
+                        "total_cents": o.total_cents, "currency": src::CURRENCY, "expected_fee_cents": o.expected_fee_cents, "updated_at": src::UPDATED_AT}))
+                })
+                .collect(),
+            src::REFERENCE_OFFERS
+                .iter()
+                .map(|r| {
+                    rec(json!({"offer_id": r.offer_id, "title": r.title, "location": r.location, "itinerary": r.itinerary, "service_date": r.service_date,
+                        "duration_hours": r.duration_hours, "party_size": r.party_size, "capacity": r.capacity, "private_or_shared": r.private_or_shared,
+                        "pickup": r.pickup, "inclusions": r.inclusions, "fees_taxes": r.fees_taxes, "cancellation": r.cancellation,
+                        "availability": r.availability, "price_cents": r.price_cents, "price_basis": r.price_basis, "currency": src::CURRENCY,
+                        "updated_at": src::UPDATED_AT}))
+                })
+                .collect(),
+        ),
+        "/merchant/bookings" => (
+            src::BOOKINGS
+                .iter()
+                .map(|b| {
+                    rec(json!({"platform": src::PLATFORM, "order_ref": b.order_ref, "booking_ref": b.booking_ref, "booking_status": b.booking_status,
+                        "pickup_date": b.pickup.map(|p| p.0), "pickup_time": b.pickup.map(|p| p.1), "pickup_timezone": b.pickup.map(|p| p.2),
+                        "payment_ref": b.payment_ref, "received_cents": b.received_cents, "currency": src::CURRENCY, "paid_at": b.paid_at,
+                        "updated_at": src::UPDATED_AT}))
+                })
+                .collect(),
+            vec![],
+        ),
+        "/merchant/settlements" => (
+            src::SETTLEMENTS
+                .iter()
+                .map(|s| {
+                    rec(json!({"platform": src::PLATFORM, "order_ref": s.order_ref, "settlement_ref": s.settlement_ref, "settlement_status": s.status,
+                        "expected_settlement_date": s.expected_date, "actual_fee_cents": s.actual_fee_cents, "net_settlement_cents": s.net_cents,
+                        "currency": src::CURRENCY, "settled_at": s.settled_at, "updated_at": src::UPDATED_AT}))
+                })
+                .collect(),
+            vec![],
+        ),
+        "/reseller/tours" => (
+            res::TOURS
+                .iter()
+                .map(|t| {
+                    rec(json!({"platform": res::PLATFORM, "product_id": t.product_id, "title": t.title, "duration_hours": t.duration_hours,
+                        "default_pickup_point": t.default_pickup_point, "price_cents": t.price_cents, "price_basis": t.price_basis,
+                        "currency": res::CURRENCY, "updated_at": res::UPDATED_AT}))
+                })
+                .collect(),
+            vec![],
+        ),
+        "/reseller/bookings" => (
+            res::TOUR_BOOKINGS
+                .iter()
+                .map(|b| {
+                    rec(json!({"platform": res::PLATFORM, "booking_ref": b.booking_ref, "customer_ref": b.customer_ref, "booking_status": b.booking_status,
+                        "product_id": b.product_id, "travellers": b.travellers, "pickup_point": b.pickup_point,
+                        "pickup_date": b.pickup.map(|p| p.0), "pickup_time": b.pickup.map(|p| p.1), "pickup_timezone": b.pickup.map(|p| p.2),
+                        "price_cents": b.price_cents, "currency": res::CURRENCY, "updated_at": res::UPDATED_AT}))
+                })
+                .collect(),
+            vec![],
+        ),
+        _ => return None,
+    };
+    Some(PlatformRows { records, reference_offers })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The JSON twin carries the same values as the HTML page (travellers is an integer in JSON, text in HTML).
+    #[test]
+    fn platform_rows_match_the_html_pages() {
+        for p in PATHS.iter().chain(RESELLER_PATHS.iter()) {
+            let parsed = crate::capture::parse::parse_page(&render(p).unwrap()).unwrap();
+            let rows = platform_rows(p).unwrap();
+            let norm = |mut r: JsonRecord| {
+                if let Some(t) = r.get("travellers").and_then(serde_json::Value::as_i64) {
+                    r.insert("travellers".into(), t.to_string().into());
+                }
+                r
+            };
+            assert_eq!(parsed.records, rows.records.into_iter().map(norm).collect::<Vec<_>>(), "{p}");
+            assert_eq!(parsed.reference_offers, rows.reference_offers, "{p}");
+        }
+        assert!(platform_rows("/merchant/other").is_none());
+    }
 
     #[test]
     fn renders_three_pages_only() {

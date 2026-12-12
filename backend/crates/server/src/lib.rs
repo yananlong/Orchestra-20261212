@@ -1,5 +1,6 @@
 //! Pecunia server: axum API over the versioned evidence ledger. See `NOTES.md`.
 
+pub mod agents;
 pub mod cases;
 pub mod competitors;
 pub mod config;
@@ -9,6 +10,7 @@ pub mod graph;
 pub mod http;
 pub mod ingest_route;
 pub mod orders;
+pub mod platform_api;
 pub mod routes;
 pub mod rules;
 pub mod state;
