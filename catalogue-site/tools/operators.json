@@ -1,15 +1,4 @@
 {
- "near_identical_groups": 45,
- "fallback_categories": [
-  "Landmarks & sights",
-  "Food & drink",
-  "Ghost & evening tours",
-  "Art & culture",
-  "Day trips",
-  "Walking tours",
-  "Christmas & seasonal",
-  "Museum & history"
- ],
  "operators": [
   {
    "name": "Lantern Walks London",
@@ -53,256 +42,775 @@
   }
  ],
  "adjectives": [
+  "Festive",
   "Hidden",
   "Classic",
-  "Golden Hour",
-  "Little-Known",
-  "Royal",
-  " Riverside",
-  "Christmas",
-  "Festive",
-  "Historic",
+  "Golden",
+  "Lantern",
+  "Riverside",
   "Literary",
-  "Vintage",
-  "Secret",
+  "Historic",
+  "Winter",
+  "Family",
+  "Little",
   "Grand",
-  "Pocket",
-  "Lights",
-  "Cobbled",
-  "Quarter",
-  "Best of",
-  "Storyteller's",
-  "Quiet"
+  "Quiet",
+  "Evening",
+  "Sunday",
+  "Saturday",
+  "Christmas",
+  "Georgian",
+  "Victorian",
+  "Tudor",
+  "Cobbled"
  ],
- "nouns": {
-  "default": [
-   "Guided Walk",
-   "Small-Group Tour",
-   "Highlights Walk",
-   "Day Trip",
-   "Walking Tour",
-   "Evening Tour",
-   "Explorer Tour",
-   "Family Tour"
-  ],
-  "Christmas & seasonal": [
-   "Lights Walk",
-   "Festive Walk",
-   "Winter Lights Tour",
-   "Seasonal Stroll",
-   "Christmas Walk"
-  ],
-  "Ghost & evening tours": [
-   "Ghost Walk",
-   "Night Walk",
-   "Haunted Evening",
-   "Lantern Tour",
-   "Twilight Walk"
-  ],
-  "Food & drink": [
-   "Tasting Tour",
-   "Food Walk",
-   "Market Tasting",
-   "Brewery and Bites Tour",
-   "Supper Club Walk"
-  ],
-  "Art & culture": [
-   "Street Art Walk",
-   "Gallery Walk",
-   "Murals and Markets Tour",
-   "Culture Walk"
-  ],
-  "Day trips": [
-   "Day Trip",
-   "Out-of-Town Day Tour",
-   "Coach Day Trip"
-  ],
-  "Museum & history": [
-   "History Walk",
-   "Museum Highlights Tour",
-   "Heritage Walk"
-  ],
-  "Walking tours": [
-   "Guided Walk",
-   "Highlights Walk",
-   "Riverside Walk"
-  ]
+ "areas": {
+  "Westminster and the West End": {
+   "places": [
+    "Trafalgar Square",
+    "Piccadilly",
+    "Covent Garden",
+    "Leicester Square",
+    "Soho",
+    "Whitehall",
+    "St James's",
+    "Mayfair",
+    "Shaftesbury Avenue",
+    "The Strand"
+   ],
+   "meetings": [
+    "Trafalgar Square, by the fourth plinth",
+    "Covent Garden, West Piazza",
+    "Piccadilly Circus, by the Eros statue",
+    "Leicester Square Station, Charing Cross Road exit",
+    "Charing Cross Station forecourt, WC2N",
+    "The Strand, outside the Savoy Theatre",
+    "Soho, Golden Square",
+    "St James's, by the palace gates",
+    "Somerset House, South Wing entrance",
+    "Embankment Station, Villiers Street exit"
+   ]
+  },
+  "The City and the river": {
+   "places": [
+    "St Paul's",
+    "the Tower",
+    "London Bridge",
+    "the Monument",
+    "Borough",
+    "Cannon Street",
+    "Smithfield",
+    "the Thames path"
+   ],
+   "meetings": [
+    "St Paul's Station, Cheapside exit",
+    "London Bridge Station, Borough High Street exit",
+    "the Tower of London, Tower Hill underground exit",
+    "Monument Station, Fish Street Hill exit",
+    "Smithfield, West Smithfield market gates"
+   ]
+  },
+  "South Bank and Bankside": {
+   "places": [
+    "the South Bank",
+    "Shakespeare's Globe",
+    "Tate Modern area",
+    "Waterloo",
+    "Westminster Bridge",
+    "the London Eye area",
+    "Southwark"
+   ],
+   "meetings": [
+    "Waterloo Station, York Road exit",
+    "Westminster Bridge, South Bank side",
+    "the London Eye, Belvedere Road",
+    "Southwark Station, Blackfriars Road exit",
+    "Royal Festival Hall, riverside entrance"
+   ]
+  },
+  "East London": {
+   "places": [
+    "Spitalfields",
+    "Brick Lane",
+    "Shoreditch",
+    "Whitechapel",
+    "Wapping",
+    "Canary Wharf",
+    "Hackney"
+   ],
+   "meetings": [
+    "Spitalfields Market, Commercial Street entrance",
+    "Liverpool Street Station, Bishopsgate exit",
+    "Brick Lane, at the Old Truman Brewery",
+    "Shoreditch High Street Station",
+    "Canary Wharf, Cabot Square"
+   ]
+  },
+  "South Kensington and the museums": {
+   "places": [
+    "South Kensington",
+    "Knightsbridge",
+    "Chelsea",
+    "Hyde Park",
+    "Kensington",
+    "Natural History Museum area",
+    "Albert Embankment"
+   ],
+   "meetings": [
+    "South Kensington Station, Cromwell Road exit",
+    "Knightsbridge Station, Brompton Road exit",
+    "Hyde Park Corner, by the Wellington Arch",
+    "Natural History Museum, Cromwell Road steps"
+   ]
+  },
+  "North London and the canals": {
+   "places": [
+    "Camden",
+    "Regent's Park",
+    "Little Venice",
+    "King's Cross",
+    "Primrose Hill",
+    "Bloomsbury",
+    "Islington"
+   ],
+   "meetings": [
+    "Camden Town Station, Camden High Street exit",
+    "King's Cross Station, St Pancras forecourt",
+    "Little Venice, Warwick Avenue bridge",
+    "Regent's Park, Baker Street exit"
+   ]
+  },
+  "Greenwich and the Thames": {
+   "places": [
+    "Greenwich",
+    "Greenwich Pier",
+    "Canary Riverside",
+    "Island Gardens",
+    "the Cutty Sark area",
+    "Deptford"
+   ],
+   "meetings": [
+    "Greenwich Pier, on the waterfront",
+    "Cutty Sark for Greenwich DLR, Park Row exit",
+    "Island Gardens, the north entrance of the foot tunnel"
+   ]
+  }
  },
- "title_patterns": [
-  "{adjective} {noun} of {place}",
-  "{adjective} {noun}: {place} and {area}",
-  "{place} {noun} with a Local Guide",
-  "{adjective} {noun} around {area}",
-  "{noun}: {place} to {area}",
-  "{adjective} {area} {noun}"
- ],
- "variant_suffix": [
-  "Small-Group Edition",
-  "Late Start",
-  "With Refreshments",
-  "Private Option",
-  "Fast-Track"
- ],
- "places": [
-  "St Paul's",
-  "the Tower",
-  "Westminster",
-  "South Bank",
-  "London Bridge",
-  "Borough",
-  "Greenwich",
-  "Kew",
-  "Richmond",
-  "Hampstead",
-  "Highgate",
-  "Shoreditch",
-  "Spitalfields",
-  "Clerkenwell",
-  "Mayfair",
-  "Soho",
-  "Covent Garden",
-  "Kensington",
-  "Bermondsey",
-  "Wapping",
-  "Columbia Road",
-  "Little Venice",
-  "King's Cross",
-  "the Barbican",
-  "Smithfield"
- ],
- "areas": [
-  "the City",
-  "the East End",
-  "the West End",
-  "the South Bank",
-  "North London",
-  "West London",
-  "East London",
-  "Riverside London",
-  "Central London",
-  "the Royal Borough"
- ],
- "meeting_points": [
-  "Waterloo Station, Victory Arch",
-  "Tower Hill Underground exit",
-  "Westminster Underground exit (Exit 4)",
-  "London Bridge Station, Tooley Street exit",
-  "Charing Cross Station entrance",
-  "Victoria Coach Station, Gate 4",
-  "Liverpool Street Station exit (Bishopsgate west side)",
-  "Embankment Pier ticket office",
-  "Greenwich Pier ticket office",
-  "Borough Market, Cathedral Street entrance",
-  "Aldgate Underground exit",
-  "Leicester Square Station, Shakespeare statue",
-  "King's Cross Station, Western Concourse",
-  "St Paul's Underground exit 2",
-  "Southwark Underground exit"
- ],
- "durations": [
-  1.5,
-  2,
-  2,
-  2,
-  2.5,
-  3,
-  3,
-  3,
-  4,
-  5,
+ "categories": {
+  "Walking tour": {
+   "nouns": [
+    "Lantern Walking Tour",
+    "Hidden Walking Tour",
+    "Classic Walking Tour",
+    "Riverside Walking Tour",
+    "Literary Walking Tour",
+    "Historic Walking Tour",
+    "Lantern Guided Walk",
+    "Hidden Guided Walk",
+    "Classic Guided Walk",
+    "Riverside Guided Walk",
+    "Literary Guided Walk",
+    "Historic Guided Walk",
+    "Lantern Evening Walk",
+    "Hidden Evening Walk",
+    "Classic Evening Walk",
+    "Riverside Evening Walk",
+    "Literary Evening Walk",
+    "Historic Evening Walk",
+    "Small-Group Walking Tour",
+    "Highlights Walking Tour",
+    "Street Stories Walk"
+   ],
+   "hours": [
+    2,
+    2,
+    2.5,
+    3
+   ],
+   "times": [
+    "10:00",
+    "10:30",
+    "11:00",
+    "13:00",
+    "14:00",
+    "14:30",
+    "15:00",
+    "16:00"
+   ],
+   "descriptions": [
+    "Follow a local guide on foot for {hours} around {area}, starting near {place} and calling at the sights and side streets most visitors walk straight past.",
+    "A relaxed {hours} walk through {area} with a qualified guide, from {place} to the quieter corners beyond, with stories of the people who shaped the street.",
+    "Spend {hours} on foot in {area} with a guide who knows the shortcuts: {place}, hidden courtyards and a stop for photos along the way."
+   ],
+   "itineraries": [
+    "Meet your guide at the meeting point for a short briefing",
+    "Walk the first stretch of the route with commentary",
+    "Photo stop at the best-known sight on the route",
+    "Break for questions and a short rest",
+    "Finish with the hidden highlight and directions back to the station"
+   ],
+   "highlights": [
+    "A local guide who lives in the area",
+    "Small-group commentary you can actually hear",
+    "Side streets and courtyards most tours skip",
+    "Plenty of time for photos"
+   ],
+   "inclusions": [
+    "Walking guide",
+    "Photo stops",
+    "Route map",
+    "Small-group commentary"
+   ]
+  },
+  "Christmas lights & evening walk": {
+   "nouns": [
+    "Christmas Lights Evening Walking Tour",
+    "Christmas Lights Walking Tour",
+    "Festive Lights Evening Walk",
+    "Christmas Lights and Window Displays Walk",
+    "Winter Lights Stroll",
+    "Christmas Lights Tour"
+   ],
+   "hours": [
+    1.5,
+    2,
+    2,
+    2.5
+   ],
+   "times": [
+    "16:00",
+    "16:30",
+    "17:00",
+    "17:30",
+    "18:00",
+    "18:30",
+    "19:00",
+    "19:30"
+   ],
+   "descriptions": [
+    "As dark falls, join a guide for {hours} among the Christmas lights of {area}, setting off close to {place} and ending under the best-lit street of the night.",
+    "An evening walk of {hours} through {area} with a warm drink in hand: the illuminations near {place}, the decorated arcades and the story behind each display.",
+    "Wrap up for {hours} of festive lights around {area}. The route starts by {place} and finishes by the largest Christmas tree on the route."
+   ],
+   "itineraries": [
+    "Meet near the first display just before dark",
+    "Walk the illuminated high street with commentary",
+    "Warm-drink stop",
+    "Quiet side streets with window displays",
+    "Finish at the Christmas tree"
+   ],
+   "highlights": [
+    "Lights and window displays at their brightest",
+    "Mulled wine or hot chocolate included",
+    "A route chosen for the best displays this year",
+    "Small groups in the evening cold"
+   ],
+   "inclusions": [
+    "Mulled wine or hot chocolate",
+    "Local guide",
+    "Christmas lights route map"
+   ]
+  },
+  "Bus tour": {
+   "nouns": [
+    "Open-Top Bus Tour",
+    "Panoramic Bus Tour",
+    "Double-Decker Sightseeing Tour",
+    "Night Bus Tour",
+    "Vintage Bus Tour",
+    "London by Bus Tour"
+   ],
+   "hours": [
+    1,
+    1.5,
+    2,
+    2.5
+   ],
+   "times": [
+    "09:00",
+    "09:30",
+    "10:00",
+    "11:00",
+    "12:00",
+    "13:00",
+    "14:00",
+    "15:00",
+    "16:00",
+    "17:00",
+    "19:00",
+    "19:30"
+   ],
+   "descriptions": [
+    "Board an open-top double-decker for a {hours} ride past {place} and across {area}, with live commentary from the top deck.",
+    "See {area} from the upper deck on a {hours} tour that passes {place}, with stops at the major landmarks for photographs.",
+    "A {hours} panoramic drive through {area} and past {place}, led by a guide on board who points out what is easy to miss from street level."
+   ],
+   "itineraries": [
+    "Take your seat on the upper deck",
+    "Depart with a live commentary",
+    "Photo stop at a major landmark",
+    "Continue along the river and past the main sights",
+    "Return to the departure point"
+   ],
+   "highlights": [
+    "Views from the open top deck",
+    "Live commentary on board",
+    "A photo stop en route",
+    "Cover more ground than on foot"
+   ],
+   "inclusions": [
+    "Seat on the bus",
+    "Live commentary",
+    "Photo stop en route"
+   ]
+  },
+  "Hop-on bus ticket": {
+   "nouns": [
+    "Hop-On Hop-Off Bus Ticket",
+    "Open-Top Hop-On Bus Ticket",
+    "24-Hour Hop-On Hop-Off Bus Pass",
+    "City Sightseeing Bus Ticket"
+   ],
+   "hours": [
+    24,
+    24,
+    48,
+    48
+   ],
+   "times": [
+    "08:30",
+    "09:00",
+    "09:30",
+    "10:00",
+    "10:30",
+    "11:00",
+    "12:00",
+    "13:00",
+    "14:00",
+    "15:00",
+    "16:00",
+    "17:00"
+   ],
+   "descriptions": [
+    "Use an open-top hop-on hop-off bus ticket around {area} and the stops near {place} for {hours}. Board and leave at any stop; commentary is pre-recorded.",
+    "A {hours} hop-on hop-off ticket linking the stops around {area}, including {place}. No guide travels with you: audio commentary plays on board and a route map lists every stop."
+   ],
+   "itineraries": [
+    "Exchange your voucher at any stop near the departure point",
+    "Board at any listed stop",
+    "Audio commentary through the headphones provided",
+    "Hop off at the sights you want to visit",
+    "Board again on the next bus that passes"
+   ],
+   "highlights": [
+    "Valid on every stop on the route",
+    "Pre-recorded commentary in several languages",
+    "Board as often as you like while the ticket lasts",
+    "Buses run every 10 to 20 minutes"
+   ],
+   "inclusions": [
+    "Hop-on hop-off bus ticket",
+    "Pre-recorded audio commentary",
+    "Route map",
+    "Headphones"
+   ]
+  },
+  "River cruise": {
+   "nouns": [
+    "Thames River Cruise",
+    "Evening River Cruise",
+    "Thames Sightseeing Cruise",
+    "River Cruise with Commentary",
+    "Christmas River Cruise"
+   ],
+   "hours": [
+    1,
+    1.5,
+    2,
+    2.5
+   ],
+   "times": [
+    "10:00",
+    "11:00",
+    "12:00",
+    "13:00",
+    "14:00",
+    "15:00",
+    "16:00",
+    "17:00",
+    "18:00",
+    "19:00",
+    "20:00"
+   ],
+   "descriptions": [
+    "Cruise the Thames for {hours} past {place}, with {area} on both banks and commentary from the crew.",
+    "A {hours} river trip from the pier near {place}, looking up at {area} from the water while a guide explains the riverside landmarks.",
+    "Board for {hours} on the river: {area} and {place} from the water, with an open deck and a covered saloon."
+   ],
+   "itineraries": [
+    "Board at the pier",
+    "Slow cruise past the first riverside landmarks",
+    "Commentary on {area} from the water",
+    "Photo turn under the main bridge",
+    "Return to the pier"
+   ],
+   "highlights": [
+    "Landmarks seen from the water",
+    "Covered and open seating",
+    "Live or recorded commentary",
+    "Short enough to fit around other plans"
+   ],
+   "inclusions": [
+    "River cruise seat",
+    "Commentary",
+    "On-board refreshment bar"
+   ]
+  },
+  "Afternoon tea": {
+   "nouns": [
+    "Afternoon Tea",
+    "Festive Afternoon Tea",
+    "Winter Afternoon Tea",
+    "Cream Tea Experience",
+    "Afternoon Tea with Pastries"
+   ],
+   "hours": [
+    1.5,
+    1.5,
+    2,
+    2
+   ],
+   "times": [
+    "12:00",
+    "12:30",
+    "13:00",
+    "13:30",
+    "14:00",
+    "14:30",
+    "15:00",
+    "15:30",
+    "16:00",
+    "16:30",
+    "17:00"
+   ],
+   "descriptions": [
+    "Sit down to {hours} of afternoon tea in {area}, a short walk from {place}: warm scones, finger sandwiches and pastries with a pot of tea.",
+    "A {hours} festive afternoon tea near {place}. The table is laid with sandwiches, scones with clotted cream and jam, and seasonal pastries, with tea refills throughout.",
+    "Enjoy {hours} of afternoon tea in {area} overlooking {place}, with a vegetarian menu on request and a glass of fizz available to add."
+   ],
+   "itineraries": [
+    "Arrive and be shown to your table",
+    "Sandwiches and savouries served first",
+    "Warm scones with clotted cream and jam",
+    "Pastries and a refill of tea",
+    "Leave at your own pace until the sitting ends"
+   ],
+   "highlights": [
+    "Scones baked on the day",
+    "Several loose-leaf teas to choose from",
+    "Seasonal pastries",
+    "Vegetarian option on request"
+   ],
+   "inclusions": [
+    "Freshly baked scones",
+    "Finger sandwiches and pastries",
+    "Pot of tea for each guest",
+    "Vegetarian option on request"
+   ]
+  },
+  "Day trip": {
+   "nouns": [
+    "Day Trip from London",
+    "Day Trip by Coach",
+    "Full-Day Trip from London",
+    "Day Trip with Entry"
+   ],
+   "hours": [
+    10,
+    10.5,
+    11,
+    12
+   ],
+   "times": [
+    "07:00",
+    "07:30",
+    "08:00",
+    "08:30"
+   ],
+   "dests": [
+    "Windsor Castle",
+    "Oxford",
+    "Cambridge",
+    "Bath and Stonehenge",
+    "Canterbury and Dover",
+    "Leeds Castle and Kent",
+    "Brighton",
+    "Warwick Castle and Stratford-upon-Avon",
+    "Rye and the Sussex coast",
+    "Winchester"
+   ],
+   "descriptions": [
+    "Leave London by coach for a {hours} day trip to {dest}. A guide travels with you, with free time and entry included.",
+    "A {hours} trip to {dest}: return coach travel from London, a guided introduction on arrival and several hours to look around on your own.",
+    "Spend {hours} out of London on a day trip to {dest}, with a stop on the way and time to explore before the drive home."
+   ],
+   "itineraries": [
+    "Board the coach in central London",
+    "Drive out of London with a commentary on the way",
+    "Guided introduction to {dest}",
+    "Free time to explore",
+    "Meet the coach for the return journey",
+    "Arrive back in central London"
+   ],
+   "highlights": [
+    "Return coach travel included",
+    "Entry or guided introduction included",
+    "Free time to explore",
+    "A guide travels on the coach"
+   ],
+   "inclusions": [
+    "Return coach travel",
+    "Guide on the coach",
+    "Entry to the main sight",
+    "Free time in {dest}"
+   ]
+  },
+  "Attraction ticket": {
+   "nouns": [
+    "Fast-Track Entry Ticket",
+    "Timed-Entry Ticket",
+    "Entry Ticket with Guide Briefing",
+    "Behind-the-Scenes Ticket",
+    "Ticket and Short Guided Visit"
+   ],
+   "hours": [
+    1,
+    1.5,
+    2,
+    2.5
+   ],
+   "times": [
+    "09:30",
+    "10:00",
+    "10:30",
+    "11:00",
+    "12:00",
+    "13:00",
+    "14:00",
+    "15:00",
+    "16:00",
+    "17:00"
+   ],
+   "descriptions": [
+    "Skip the main queue with a timed ticket for the attraction near {place}. A host briefs you on arrival and you explore at your own pace for about {hours}.",
+    "A {hours} visit to one of the sights of {area}, close to {place}: fast-track entry, a short briefing and time inside on your own.",
+    "Book a timed slot and go straight in near {place}. Allow about {hours} inside; a host welcomes you and answers questions before you enter."
+   ],
+   "itineraries": [
+    "Meet the host beside the entrance",
+    "Short briefing and ticket check",
+    "Fast-track entry",
+    "Explore at your own pace",
+    "Digital guidebook to keep"
+   ],
+   "highlights": [
+    "Fast-track or timed entry",
+    "No need to queue at the main ticket desk",
+    "A host to brief you on arrival",
+    "Stay as long as the ticket allows"
+   ],
+   "inclusions": [
+    "Fast-track entry ticket",
+    "Welcome and briefing",
+    "Digital guidebook"
+   ]
+  },
+  "Show & theatre": {
+   "nouns": [
+    "West End Show Ticket",
+    "Theatre Ticket with Dinner",
+    "Musical Ticket with Drinks",
+    "Evening Show and Theatre District Walk",
+    "Backstage Theatre Tour"
+   ],
+   "hours": [
+    2.5,
+    3,
+    3,
+    3.5
+   ],
+   "times": [
+    "14:00",
+    "14:30",
+    "18:30",
+    "19:00",
+    "19:15",
+    "19:30",
+    "19:45"
+   ],
+   "descriptions": [
+    "Take your seat for a West End show in {area}, near {place}, for about {hours} including the interval.",
+    "An evening at the theatre close to {place}: about {hours} in the auditorium, with a drinks voucher to use before the curtain.",
+    "A {hours} show near {place} with a seat in the stalls or dress circle and a programme to keep."
+   ],
+   "itineraries": [
+    "Collect your tickets at the box office",
+    "Time for a drink before the curtain",
+    "The performance, with an interval",
+    "Leave the theatre and explore the surrounding streets"
+   ],
+   "highlights": [
+    "A seat in the stalls or dress circle",
+    "Programme included",
+    "Central theatre district location",
+    "Close to restaurants for before or after"
+   ],
+   "inclusions": [
+    "Theatre ticket",
+    "Programme",
+    "Drinks voucher"
+   ]
+  },
+  "Market & food": {
+   "nouns": [
+    "Street Food Tasting Tour",
+    "Market Walking Tour",
+    "Food Market Crawl",
+    "Borough Market Tasting Walk",
+    "Festive Market and Food Tour"
+   ],
+   "hours": [
+    2,
+    2.5,
+    3,
+    3.5
+   ],
+   "times": [
+    "10:00",
+    "10:30",
+    "11:00",
+    "11:30",
+    "12:00",
+    "12:30",
+    "13:00",
+    "14:00",
+    "16:00",
+    "17:00"
+   ],
+   "descriptions": [
+    "Eat your way around the markets of {area} for {hours} with a food guide, starting near {place} and stopping at six stalls.",
+    "A {hours} food tour of {area} between {place} and the surrounding streets: cheese, bread, sweets and something hot, with the stories of the traders.",
+    "Join a guide for {hours} of tastings in {area}, from a classic snack near {place} to pudding in the covered market."
+   ],
+   "itineraries": [
+    "Meet the guide at the market entrance",
+    "First tasting: something baked or fried",
+    "Cheese or charcuterie stall",
+    "A hot dish and a short history of the market",
+    "Sweet tasting to finish"
+   ],
+   "highlights": [
+    "Six tasting stops",
+    "A guide who knows the traders",
+    "Enough food for a light meal",
+    "Market history along the way"
+   ],
+   "inclusions": [
+    "Six tasting stops",
+    "Local food guide",
+    "Non-alcoholic drinks"
+   ]
+  }
+ },
+ "group_sizes": [
   6,
-  7,
-  8
+  8,
+  10,
+  12,
+  15,
+  16,
+  20,
+  25
+ ],
+ "base_exclusions": [
+  "Hotel pickup",
+  "Gratuities"
+ ],
+ "extra_exclusions": {
+  "default": [
+   "Food and drink unless listed"
+  ],
+  "entry": {
+   "only": [
+    "Hotel pickup",
+    "Gratuities"
+   ]
+  }
+ },
+ "dinner_hours": 4,
+ "variant_suffix": [
+  "Small Group",
+  "with a Private Guide",
+  "Family Friendly",
+  "with Refreshments",
+  "with Photos Included"
+ ],
+ "cancellation": [
+  "Free cancellation up to 24 hours before the start.",
+  "Free cancellation up to 48 hours before the start.",
+  "Cancel up to 72 hours before the start for a full refund; later changes are not refunded.",
+  "Tickets cannot be refunded or changed once booked."
  ],
  "start_times": [
+  "07:00",
+  "07:30",
+  "08:00",
   "08:30",
   "09:00",
   "09:30",
   "10:00",
   "10:30",
   "11:00",
+  "11:30",
   "12:00",
+  "12:30",
   "13:00",
+  "13:30",
   "14:00",
+  "14:30",
   "15:00",
+  "15:30",
   "16:00",
+  "16:30",
   "17:00",
+  "17:30",
   "18:00",
   "18:30",
   "19:00",
+  "19:15",
   "19:30",
+  "19:45",
   "20:00"
  ],
- "descriptions": [
-  "Join a local guide for a relaxed {hours} walk around {area}, taking in {place} and the stories behind it.",
-  "A {hours} tour that pairs {place} with the quieter corners of {area}; ideal for first-time visitors and locals alike.",
-  "Small-group {hours} outing led by a guide who knows {area} well, with time to linger at {place}.",
-  "See {place} and its surroundings on foot on this {hours} tour, with plenty of stops for photos and questions.",
-  "A {hours} wander through {area} finishing near {place}, with a few treats and tales on the way."
+ "evening_times": [
+  "16:00",
+  "16:30",
+  "17:00",
+  "17:30",
+  "18:00",
+  "18:30",
+  "19:00",
+  "19:30"
  ],
- "highlights": [
-  "Local guide",
-  "Small group",
-  "Photo stops",
-  "Stories and trivia",
-  " Riverside views",
-  "Market visit",
-  "Historic alleys",
-  "Seasonal decorations",
-  "Refreshment stop",
-  "Away-from-the-crowds route",
-  "Step-free route on request",
-  "Family-friendly pacing"
+ "strand_meeting_points": [
+  "Trafalgar Square, by the fourth plinth",
+  "Covent Garden, West Piazza",
+  "Piccadilly Circus, by the Eros statue",
+  "Leicester Square Station, Charing Cross Road exit",
+  "Charing Cross Station forecourt, WC2N",
+  "The Strand, outside the Savoy Theatre",
+  "Somerset House, South Wing entrance",
+  "Embankment Station, Villiers Street exit"
  ],
- "inclusions": {
-  "default": [
-   "Guide",
-   "Walking tour",
-   "Map"
-  ],
-  "Food & drink": [
-   "Guide",
-   "Three tasting stops",
-   "Market map",
-   "Hot drink"
-  ],
-  "Christmas & seasonal": [
-   "Guide",
-   "Festive map",
-   "Hot drink"
-  ],
-  "Ghost & evening tours": [
-   "Guide",
-   "Lantern",
-   "Route map"
-  ],
-  "Day trips": [
-   "Coach transfer",
-   "Guide",
-   "Entry ticket"
-  ]
- },
- "exclusions": [
-  "Hotel pickup",
-  "Gratuities",
-  "Food and drink",
-  "Entry tickets unless listed",
-  "Transport unless listed"
- ],
- "cancellation": [
-  "Free cancellation up to 24 hours before the start.",
-  "Free cancellation up to 48 hours before the start.",
-  "Cancel up to 72 hours before the start for a full refund.",
-  "Non-refundable; date changes allowed up to 24 hours before the start."
- ],
- "itinerary": [
-  "Meet your guide at the meeting point",
-  "Warm-up stroll through the back streets",
-  "Main stop with time to explore",
-  "Second stop and stories from the guide",
-  "Photo stop",
-  "Refreshment break",
-  "Final stretch and recommendations",
-  "Finish near a station"
- ]
+ "near_identical_groups": 0
 }
