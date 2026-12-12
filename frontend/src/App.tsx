@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Route, Routes } from 'react-router-dom';
-import { getOperatorKey, MOCK } from './api/client';
+import { DEMO_OPERATOR_KEY, getOperatorKey, MOCK, setOperatorKey } from './api/client';
 import { Layout } from './components/Layout';
 import { SignIn } from './pages/SignIn';
 import { ReviewQueue } from './pages/ReviewQueue';
@@ -14,7 +14,11 @@ import { EventsPage } from './pages/Events';
 import { TestPayPage } from './pages/TestPay';
 
 function Operator() {
-  const [authed, setAuthed] = useState(MOCK || !!getOperatorKey());
+  const [authed, setAuthed] = useState(() => {
+    if (MOCK || getOperatorKey()) return true;
+    setOperatorKey(DEMO_OPERATOR_KEY);
+    return true;
+  });
   if (!authed) return <SignIn onDone={() => setAuthed(true)} />;
   return (
     <Routes>

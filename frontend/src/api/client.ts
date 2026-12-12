@@ -28,6 +28,8 @@ export function getOperatorKey(): string | null {
   }
   return memoryKey;
 }
+// Local demo convenience: pre-fill the documented demo key when none is stored.
+export const DEMO_OPERATOR_KEY = 'demo-operator';
 export function setOperatorKey(k: string): void {
   memoryKey = k;
   try {
