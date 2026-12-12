@@ -61,7 +61,7 @@ The aim is to use every partner product with a known role where it does real wor
 | **TuringDB** | Versioned graph: ledger, supplier memory ([Supplier memory](SUPPLIER-MEMORY.md)), snapshots | Community Version and datasets |
 | **Modal** | Ingest jobs, extractors, the API endpoint, secrets. `modal serve` for local development | $80 |
 | **Firecrawl** | Platform listings, order pages, supplier sites and registries | 10,000 credits |
-| **PolyAI** | Voice agent for customers and, later, supplier calls | $100 |
+| **PolyAI** | Proposed customer browser-call agent; supplier calls are outside the baseline | $100 |
 | **fal** | Voice-note transcription. Also image or video generation if a generative-media angle is added | $20 |
 | **brox.ai** | Digital twins of customers and of supplier contacts to test the pitch and the call scripts | £50 |
 | **VASA** (design partner) | Visual system for the dashboard ([Visual system](DESIGN.md)) | 3 months |

@@ -1,5 +1,7 @@
 """Check documented fixture arithmetic, not application behavior or live integrations."""
 
+import json
+
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -65,6 +67,7 @@ assert Decimal('0.1') * int(oracle['4471']['Margin at B']) == 3000
 
 lines = table_after('**G1 source lines')
 allocations = table_after('**Separate expected decision and allocation oracle')
+assert 'Allocation ID' not in lines[0] and 'Allocated cents' not in lines[0]
 assert [(r['Line'], int(r['Quantity']) * int(r['Unit price'])) for r in lines] == [('L1', 35000), ('L2', 50000)]
 assert all(int(r['Quantity']) * int(r['Unit price']) == int(r['Line total']) for r in lines)
 assert [(r['Line'], r['Allocation ID'].strip('`'), int(r['Allocated cents'])) for r in allocations[:-1]] == [
@@ -77,4 +80,12 @@ for display, cents in display_pairs:
     assert int(Decimal(display.replace(',', '')) * 100) == int(cents), (display, cents)
 assert 4 * 27000 + 4000 == 112000
 assert 112000 - 120000 == -8000 and 112000 - 118000 == -6000
-print('Fixture arithmetic: five balances, settlement states and margins; commission pools and shares; G1 line/allocation conservation; EUR conversions passed.')
+contract = (Path(__file__).resolve().parents[1] / 'docs/api-contract.md').read_text()
+examples = [json.loads(block) for block in re.findall(r'```json\s*\n(.*?)\n```', contract, re.S)]
+order = next(example['order'] for example in examples if 'order' in example)
+assert (order['total_cents'], order['received_cents'], order['balance_cents']) == (120000, 90000, 30000)
+assert (order['invoice_cents'], order['agreed_cents'], order['discrepancy_cents']) == (84000, 80000, 4000)
+assert (order['margin_cents'], order['commission']['pool_cents'], order['commission']['state']) == (30000, 3000, 'HELD')
+assert [(entry['agent'], entry['weight_bps'], entry['amount_cents']) for entry in order['commission']['allocations']] == [
+    ('A1', 6000, 1800), ('A2', 3000, 900), ('A3', 1000, 300), ('A4', 0, 0)]
+print('Fixture arithmetic: five balances, settlement states and margins; commission pools and shares; G1 conservation; EUR conversions and API example passed.')

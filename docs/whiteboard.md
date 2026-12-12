@@ -86,7 +86,8 @@ sequenceDiagram
         App->>DB: Publish offers and scoped candidate matches
         App-->>Operator: Compare terms; review opportunity
     else Capture failed
-        App-->>Operator: Hold batch and show last good capture
+        App->>App: Persist failed source-health revision
+        App-->>Operator: Hold business batch and show last good capture
     end
 ```
 

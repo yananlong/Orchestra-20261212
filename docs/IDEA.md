@@ -11,7 +11,7 @@ Pecunia fits the **Enterprise** stream best. Your strongest story is "one ledger
 | Perk | Use in Pecunia |
 |---|---|
 | **PolyAI** | A proposed browser-call agent answers verified customer booking status and balance through the restricted API. Booking changes are outside the baseline. |
-| **Modal** | Runs the backend: the hourly ingest jobs, a step that strips personal data, reading text out of attachments, and the web endpoint PolyAI calls. |
+| **Modal** | Runs the backend: the hourly ingest jobs, a proposed de-identification step, reading text out of attachments, and the web endpoint PolyAI calls. |
 | **Firecrawl** | Pulls your listings, prices and order pages from the sales platforms into the graph. Without it you're missing the platform side of settlement. |
 | **fal** | Optional. Transcribes WhatsApp voice notes from suppliers, which are common in these chats. |
 | **Brox** | Test the pitch on simulated travel and retail operators, which gives you evidence for the market-fit criterion. |
