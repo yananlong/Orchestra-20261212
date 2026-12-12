@@ -77,5 +77,3 @@ Build one end-to-end flow and nothing else:
 - **15:30–16:30:** Join the pieces end to end, then run Brox on the pitch.
 - **16:30–17:45:** Rehearse the demo, record a backup video of the call, prepare the slides.
 - **17:45–18:15:** Buffer, then upload the sessions.
-
-Want me to put this on a Whiteboard?
