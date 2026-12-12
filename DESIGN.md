@@ -56,7 +56,7 @@ spacing:
 
 **Creative North Star: "The answer beside its evidence"**
 
-Keep the quiet light surfaces, compact typography and ink-blue actions of the existing operations desk. An operator scanning a list should notice the discrepancy first, follow the amount to a source, then return to the same point in the list.
+Keep the quiet light surfaces, compact typography and ink-blue actions of the existing operations desk. An operator scanning the review queue should notice the discrepancy first, inspect its evidence beside the editable supplier-query draft, then return to the same point in the queue.
 
 The frontmatter records the reference stylesheet at `/home/dbk/frontend/datasette/static/mthub.css`. The error family reuses its refund colors in a proposed new role. The spacing names describe recurring measures. Pecunia's behaviors below are proposals. There is no rendered Pecunia UI yet.
 
@@ -92,7 +92,10 @@ The reference patterns are the top bar, freshness label, checking cards, action 
 | --- | --- |
 | Context bar | Keep “Synthetic data”, selected snapshot and capture time visible. Give historical mode a written warning and a return link. |
 | Check | Lead with a verdict such as “1 invoice mismatch”. Put the amount and affected booking directly below. |
-| Action row | Name the next task, such as “Review booking 4471”. Keep the cost difference visible beside it. |
+| Review queue | Make discrepancies, unconfirmed facts and drafts awaiting approval the default home. Name the next task and show the affected booking and source health. |
+| Evidence and draft | Place cited evidence beside an editable draft, with human approval on the same screen. Label an approved draft “Ready for manual sending”; show a stale state when relevant evidence changes. |
+| Case decision | Keep conflicting claims and the scoped human decision together. A pickup decision and a cost dispute have separate states. |
+| Company memory | Show the evidence, scope and approval for a proposed rule, and make promotion from a case an explicit action. |
 | Evidence disclosure | Start with channel, time and reference. Expand to a sanitized fact and source locator. Preserve focus on collapse. |
 | History comparison | Align earlier, later and signed change by measure. Label the time of each observation. |
 | Source portal | Give the merchant a plain text masthead and compact document tables. Omit Pecunia navigation, checks and agent controls. |
@@ -104,5 +107,5 @@ Use the reference 2px focus outline with 2px separation. Keep any brief hover tr
 - Do show a written state next to every uncertain amount.
 - Do preserve the selected snapshot when following an evidence link.
 - Don't turn unknown values into zero, or use a check mark alone to imply settlement.
-- Don't represent a link creation as a completed payment or an outbound message.
+- Don't represent a link creation as a completed payment, a draft approval as a resolved dispute, or either as an outbound message.
 - Don't add decorative charts, new logo treatments or large empty hero areas to the review flow.

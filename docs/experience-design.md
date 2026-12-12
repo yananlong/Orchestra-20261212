@@ -1,71 +1,90 @@
 # Experience design
 
-Proposed screen briefs for the [Pecunia visual system](../DESIGN.md). The operator should be able to explain a change in margin and return to the same order without losing the selected snapshot. Layouts below are text wireframes with illustrative times and shortened snapshot labels.
+Proposed screen briefs for the [Pecunia visual system](../DESIGN.md). The operator starts with the review queue, sees the evidence beside the action, and can return without losing the selected snapshot. Layouts are text wireframes with illustrative times and shortened snapshot labels.
 
 ## Merchant portal
 
-**Read.** A merchant or judge inspects the upstream source in a separate browser tab. Use a plain “Harbor · Synthetic merchant portal” masthead and three ordinary links. Render each table in the initial HTML. Show all five rows, EUR units, update times and explicit pending or unknown cells. No sign-in, graph lookup, hidden source JSON or Pecunia navigation belongs here.
+**Read.** A merchant or judge inspects the upstream source in a separate tab. Use a plain “Harbor · Synthetic merchant portal” masthead and three ordinary links. Render the tables in initial HTML. Show all five rows, EUR units, update times and explicit pending or unknown cells. No sign-in, graph lookup, hidden source JSON or Pecunia navigation belongs here.
 
 | Page | What the reader can check |
 | --- | --- |
 | `/merchant/orders` | Order reference, customer alias, total and expected fee |
-| `/merchant/bookings` | Booking status, receipt, time and amount received |
-| `/merchant/settlements` | Pending 4471 contrasted with the settled 4472 statement |
+| `/merchant/bookings` | Booking status, pickup claim, receipt, time and amount received |
+| `/merchant/settlements` | Source status, expected date and pending 4471 contrasted with settled 4472 |
 
-Use the [capture schema](architecture.md#capture-contract) for the full column list. Put the desktop table inside a labelled horizontal scroll region on a phone if paired labels cannot fit. Keep the booking reference visible.
+Use the [capture schema](architecture.md#capture-contract) for the full columns. Put a desktop table inside a labelled horizontal scroll region on a phone if paired labels cannot fit. Keep booking reference visible.
 
-## Operations desk
+## Review queue
 
-**Operate · `/`.** The operator needs the next review task before the full list. Render the following order at 1280px. Keep the top context visible during review and allow it to wrap. “Refresh portal” and “Import late invoice” are authenticated actions for the latest view only.
+**Operate · `/`.** The queue is the default home. Its verdicts and next actions precede the order list. At 1280px keep context visible during review and allow it to wrap. “Refresh portal” and “Import late invoice” are authenticated actions for the latest view only.
 
 ```text
-Pecunia    Synthetic data      Latest · B      Captured 10:58 UTC · Fresh
-Checks                         [Snapshot ▾]    [Refresh portal]
-1 invoice mismatch             4471            +€40.00 supplier cost
-Review booking 4471 →                          Commission held
+Pecunia    Synthetic data       Latest · B       Portal captured 10:58 · Fresh
+Review queue                                  [Refresh portal]
+Invoice I1 · booking 4471      +€40.00    Draft awaiting approval   Review →
+Pickup · booking 4471          09:00 / 09:30    Unconfirmed        Review →
+Unit meaning · S1 shuttle      2 units / 4 travelers               Review →
+Source health                  Chat refresh failed · 1 backlog     Inspect →
+Settlement                     4473 overdue; 4471 not due           Inspect →
 
-Orders                         Find by order or booking [          ]
-Booking   Status       Balance       Settlement    Margin             Review
-4471      Confirmed    €300.00       Pending       €300.00 projected   Invoice
-4472      Completed      €0.00       Settled       €155.00 realized    Clear
+Sources   Orders: fresh 10:58   Bookings: fresh 10:58   Settlements: fresh 10:58
+          Chats: failed · last success 10:40   Supplier documents: observed 11:00
+Orders    Find by order or booking [          ]
+4471      Confirmed   €300.00 due   Pending, not due   €300.00 projected
+4472      Completed     €0.00 due   Settled            €155.00 realized
 … three more rows
-
-Latest voice activity          Booking 4471    Test link created · €300.00
-                                               [Open test link]
+Latest voice activity         No voice request yet
 ```
 
-- Start with “Capture merchant pages” before the first batch. During capture name the pending source. Announce success with the returned batch ID and observation time. At baseline offer “Import late invoice”. After import, replace it with the review task.
-- Display the check count and a specific action for each flagged order. Show “No discrepancies in captured evidence” when clear. Provide a separate count and locator for unlinked evidence.
-- Use a labelled local filter on booking or compound order ID. A real link on the reference opens the detail page. Preserve the filter, scroll position and selected snapshot on return.
-- Show only confirmed backend events in the latest voice activity area. Distinguish “No voice request yet”, “Booking checked”, “Check unavailable” and “Test link created”. A call that never reaches the backend produces no dashboard event. Refresh this area independently of the selected order. Never display the verification code.
+Show issue-level rows: one order can have separate pickup and invoice cases. After G1 import, add an ambiguous `S-73` identity/allocation row with candidates and a query draft. Add duplicate-versus-bundle review and unlinked-evidence rows when present. Order by an understandable severity/age policy; keep normal pending-not-due work distinct from overdue. “No discrepancies in captured evidence” is appropriate only when the cases are clear; it does not claim complete upstream knowledge.
 
-## Order review
+Each source entry opens last attempt, last success, source time and precision, observation, access/login state, backlog and sanitized error, with unknowns labelled. Portal freshness is not the freshness of imported supplier or chat evidence. An initial empty ledger offers “Capture merchant pages”; a failed refresh names the source and retains the last good data. Local filtering retains the query, scroll and selected snapshot. A real order link opens detail.
 
-**Operate · `/orders/{id}`.** Lead with the review reason and the comparison action. Example for `/orders/harbor-4471` after importing the invoice.
+Show confirmed backend voice events separately: “No voice request yet”, “Booking checked”, “Check unavailable” or “Test link created”. A call that never reaches the backend produces no dashboard event. Never display the verification code.
+
+## Review an invoice and draft
+
+**Operate · `/reviews/invoice-I1`.** Put evidence and an **editable** automatically prepared query on the same screen, along with approval. At 390px stack evidence above draft while preserving reading order. Example after B:
 
 ```text
-← Orders       Synthetic data      Latest · B     Captured 10:58 UTC · Fresh
-Booking 4471   Confirmed                           [Compare with A]
-Invoice I1 exceeds PO1 by €40.00                  Review required
-
-Customer balance                   Projected margin before commission
-Total                  €1,200.00    Order total                 €1,200.00
-Received · R1            €900.00    Expected platform fee          €60.00
-Balance due              €300.00    Invoice I1                    €840.00
-Settlement pending                  Projected margin              €300.00
-Actual settlement unknown
-
-Evidence   [Order] [Booking and R1] [PO1] [Invoice I1] [Settlement]
-Commission estimate · Held for invoice review        €30.00 · Policy v1
-A1    60%    €18.00    [WhatsApp quote · wa-3]
-A2    30%     €9.00    [Platform confirmation · m22]
-A3    10%     €3.00    [WhatsApp participation · wa-2]
-A4     0%     €0.00    No participation
+← Review queue     Booking 4471     Invoice I1 mismatch: +€40.00
+Evidence                                      Supplier query · Pending review
+PO1 / wa-1: agreed €800.00                    [Editable text area              ]
+Invoice I1: billed €840.00                    [Please explain the €40.00       ]
+Source, locator, source time, observed time   [difference for PO1 and I1.     ]
+Commission estimate €30.00 · HELD             [Save draft] [Approve draft]
+                                              Approval prepares manual sending.
 ```
 
-Use semantic descriptions for the two calculations. Keep supplier economics separate from customer receipts. Each evidence disclosure shows source, locator, sanitized fact, source time and observation time for the selected hash. Show the WhatsApp agreement alongside the PO. A separately labelled “Open current merchant page” may open a live page. Historical evidence must remain readable from the retained capture.
+Expand each citation to its sanitized source extract, source time/precision and observation time. Let the operator edit before approval. Approval records the exact text, cited evidence, reviewer and time and changes the status to “Ready for manual sending”; the page does not send it. Keep the mismatch open and commission held. If relevant evidence changes after preparation or approval, mark the draft stale, show the new evidence, and require review and approval again. An unrelated order update does not stale it. Retain historical draft versions and approvals.
 
-**Compare.** Use `?snapshot=<hash>&compare=<other-hash>` on the HTML detail route. Resolve both through separate [order reads](api-contract.md#order-reads). Name earlier and later observation and submission times. Give each column a full hash on demand. Offer “Return to latest”. Preserve each column's evidence when expanded.
+## Review separate cases
+
+**Pickup · booking 4471.** Display the portal's 09:00 and supplier's 09:30 claims, both for 15 December 2026 Europe/Paris, their sources and freshness. Label the value “Unconfirmed” until the operator chooses a value, cites the claims, enters a rationale and approves. Record reviewer, time and decision version; show both original claims after resolution. A later relevant claim marks the decision stale and voice returns unconfirmed again. The pickup decision never approves I1's charge or releases its commission hold.
+
+**Unit meaning · M1.** Show `M1-L` (2 units, 4 travelers) and `M1-N` (unit means vehicle) as excerpts from the same source, not two independent confirmations. An operator may resolve this specific case, then choose a separate “Propose reusable rule” action. The proposal shows supplier S1, shuttle product, effective date, evidence, reviewer and proposed `unit` → `vehicle` meaning. A distinct approval promotes it. In G1 display the exact applied rule version and citations next to “2 vehicles; 4 travelers”; outside scope, or with overlapping applicable rules, leave the interpretation in review.
+
+**Grouped bill · G1.** Show 85000 cents document total, its two line calculations, linked and unlinked coverage, candidate orders and the unallocated remainder. Present `S-73` candidates without choosing one. Place its editable supplier-clarification draft beside evidence and approve it for manual sending only. The staged synthetic supplier response is an observation for review; offer an explicit identity decision, then allocation approval when all line and document sums conserve. Before approval show proposed L2, zero approved allocation and 85000 pending; projected orders keep their agreed cost basis, not zero invoice cost. After approval show 35000 to 4473 and 50000 to 4475, with citations and decision version.
+
+**Duplicate or bundle.** Present `D-core`, `D-addon`, `D-repeat` and `D-single` side by side with source IDs, service labels and shared lineage. The operator classifies each as `bundle_core`, `bundle_addon`, `double_entry` or `single` and sees the resulting counted/excluded records before approval. Preserve valid add-ons and original rows. Source account labels do not automatically identify a human role.
+
+## Order detail and comparison
+
+**Operate · `/orders/{id}`.** Show the customer balance and projected supplier economics as labelled, separate calculations; link each open case back to its review screen.
+
+```text
+Booking 4471 · Confirmed       Pickup unconfirmed         [Compare with A]
+Customer balance                               Projected margin before commission
+Total                    €1,200.00             Order total                 €1,200.00
+Received · R1              €900.00             Expected platform fee          €60.00
+Balance due                €300.00             Invoice I1                    €840.00
+Settlement pending, not due                    Projected margin              €300.00
+Actual settlement unknown                      Commission · €30.00 · HELD
+```
+
+Show the fixed v1 attribution with its message citations and describe it as illustrative, not an actual staff model. A separately labelled “Open current merchant page” may open a live page. Historical evidence remains readable from retained captures.
+
+**Compare.** Use `?snapshot=<hash>&compare=<other-hash>` on the HTML detail route, resolving both with [order reads](api-contract.md#order-reads). Name observation and submission times; expose full hashes on demand and offer “Return to latest”. Later decisions and rule applications have their own hashes; preserve what was known and approved then.
 
 | Measure | Earlier A | Later B | Change |
 | --- | ---: | ---: | ---: |
@@ -77,32 +96,33 @@ Use semantic descriptions for the two calculations. Keep supplier economics sepa
 
 ## Caller journey
 
-**Operate · PolyAI browser call.** Collect booking 4471 and the synthetic verification code. Keep digit strings intact. Call the [booking endpoint](api-contract.md#booking-verification) before speaking any facts. For a verified success say “Booking 4471 is confirmed. You have 300 euros left to pay. Would you like a test payment link?” Use the returned facts for the answer.
+**Operate · PolyAI browser call.** Collect booking 4471 and the synthetic verification code as strings. Call the [booking endpoint](api-contract.md#booking-verification) before speaking facts. For a verified success say “Booking 4471 is confirmed. You have 300 euros left to pay. Would you like a test payment link?” If asked for pickup while the response is unconfirmed, say “The pickup time hasn't been confirmed yet.” Only speak an approved time when the response marks it verified; never repeat either unreviewed claim.
 
-After an affirmative request, call the [link endpoint](api-contract.md#test-payment-link). On success say “The test link is available on the operator dashboard. It won't take payment.” If declined, end without creating anything. Never ask for card details or tell the caller a message was sent.
+After an affirmative request, call the [link endpoint](api-contract.md#test-payment-link). On success say “The test link is available on the operator dashboard. It won't take payment.” If declined, create nothing. Never ask for card details or say a message was sent.
 
-**Read · `/test-pay/{token}`.** Display a prominent “Test payment” label, €300.00 from the verified record and “No money will move”. No form or payment action. An expired link shows “This test link is unavailable” without revealing the amount.
+**Read · `/test-pay/{token}`.** Display “Test payment”, the eligible amount and “No money will move”. No form or payment action. An expired or invalid link shows “This test link is unavailable” without revealing the amount. A separate optional supplier browser role-play remains undecided; the customer call above is the confirmed live path.
 
 ## State handling
 
 | Condition | Operator or caller response |
 | --- | --- |
-| Empty ledger or no search match | Offer the first capture only for an empty ledger. For a failed search retain the query and offer “Clear filter”. |
-| Loading | Keep the current snapshot visible, disable duplicate submission and announce progress in a polite live region. |
-| Failed scrape or invalid extraction | Show the affected source, last good capture time and retry action. Mark retained data stale. Never replace amounts with zeros. |
-| Stale data | Keep review available, withhold voice answers and link generation and offer a live refresh. |
-| Historical or comparison view | Identify the selected hashes and mark read-only. Hide import, refresh and current call actions. An unavailable hash produces a visible error. |
-| Unlinked evidence | Show the channel, locator and reason. Exclude it from totals and credit. |
-| Missing amount | Display “Unknown” with the missing input. Show €0.00 only for a known zero. |
-| Ambiguous credit | Show “Review required” and the conflicting citations. Suppress percentages and allocated amounts. |
-| Wrong code or unknown booking | Use “I couldn't verify those details.” Allow a bounded retry without confirming that the booking exists. |
-| Voice outage or timeout | Withhold facts on failed lookup. On an uncertain creation say “I can't confirm the link was created.” Recheck the same request key. |
-| Duplicate link request | Reopen the same valid URL with “Existing test link”. Keep the original creation time and event. |
+| Empty ledger or no search match | Offer first capture for an empty ledger; retain the failed search and offer “Clear filter”. |
+| Loading | Keep current snapshot visible, disable duplicate submission and announce progress. |
+| Failed scrape or invalid extraction | Show affected source, last good capture and retry; mark portal stale, keep prior values and never invent zeros. |
+| Stale portal | Keep review available; withhold voice answers and new links and offer a live refresh. Other source health remains independently visible. |
+| Stale draft or decision | Show the newly relevant evidence and require fresh approval. Unrelated graph changes do not block the action. |
+| Historical or comparison view | Identify selected hashes and mark read-only. Hide write and current call actions. Unknown hashes produce an error. |
+| Unlinked or ambiguous evidence | Show channel, locator, evidence tier, candidates and reason; exclude from totals and credit until reviewed. |
+| Missing amount or source timestamp | Display “Unknown” with the missing input; show zero only for a known zero. |
+| Ambiguous credit | Show “Review required” and conflicting citations; suppress percentages and allocated amounts. |
+| Wrong code or unknown booking | Say “I couldn't verify those details.” Allow a bounded retry without confirming the booking exists. |
+| Voice outage or timeout | Withhold facts on failed lookup; on uncertain creation say “I can't confirm the link was created” and recheck the same key. |
+| Duplicate link request | Reopen the same valid URL with “Existing test link”; keep the original event. |
 
 ## Screen checks
 
 These checks await implementation.
 
-- At 1280px verify a clear first task, aligned amounts and readable evidence at both timestamps. At 390px stack financial groups and comparison measures in reading order with repeated labels. Keep essential actions in reach without page-wide horizontal scrolling.
+- At 1280px verify the queue's first task, draft beside evidence, aligned amounts and historical citations. At 390px stack evidence, draft, decision actions and comparison measures in reading order. Keep essential actions in reach without page-wide horizontal scrolling.
 - Follow the full review using Tab, Shift+Tab, Enter and Space. Include a skip link, semantic headings, form labels, visible focus, table headers, descriptive links and disclosures with expanded state.
-- Check the layout with long hashes, enlarged text, reduced motion and high contrast. Use written verdicts and signed changes. Verify 44px minimum touch targets, comfortable focus spacing and stable focus when results refresh.
+- Check long hashes, enlarged text, reduced motion and high contrast. Use written verdicts and signed changes. Verify 44px minimum touch targets, comfortable focus spacing and stable focus when results refresh.

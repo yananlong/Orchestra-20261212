@@ -1,104 +1,84 @@
-# Evidence ledger architecture
+# Evidence and company memory architecture
 
-The proposed application has one process and two independent data paths. The synthetic merchant renders its own HTML. Pecunia receives portal facts exclusively through live Firecrawl responses. No shared data reader, private source API or seeding script may put those facts into the ledger. Procurement documents and exported messages enter separately. The [whiteboard](whiteboard.md) shows the boundaries.
+Pecunia integrates records even where a source exposes no usable API. The synthetic merchant renders ordinary HTML; Pecunia acquires its portal facts **only** from live Firecrawl responses. No shared fixture reader, private source API or seed script may put portal facts into the graph. Separately imported synthetic chats and procurement documents add claims, not automatic truth. The [whiteboard](whiteboard.md) shows the boundaries.
 
 ## Runtime
 
-Use FastAPI, Jinja and a small amount of browser JavaScript. No Node build is required. Serve the portal and Pecunia on separate paths for the demo. The portal may run in the same process if it can still answer requests while ingestion awaits Firecrawl. Never block the event loop or hold the graph lock during external I/O. Test this round trip before choosing a host.
+Use Python, FastAPI, Jinja and minimal browser JavaScript. One process owns an embedded TuringDB store and one writer. Serve the portal and Pecunia on separate paths; if they share a process, the portal must answer while ingestion awaits Firecrawl. Never block the event loop or hold the graph lock during external I/O. Test the round trip before choosing a host.
 
-- **First 20 minutes.** Try a [Modal web endpoint](https://modal.com/docs/guide/webhooks) with [one container](https://modal.com/docs/guide/scale), one application worker and enough concurrent HTTP capacity to serve the portal during a scrape. Mount a durable directory for the graph, encrypted evidence and manifests. [Commit the Volume explicitly](https://modal.com/docs/guide/volumes) after durable changes, before acknowledging publication. Check persistence across restart. Prevent overlapping deployments and independent writers, including cron jobs.
-- **Fallback.** If public reachability, callback concurrency, storage or account setup fails that timebox, run the same process locally with persistent disk and a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). This is a temporary public URL. Update the allowed origin and PolyAI integration when it changes. Require authentication on operator and agent routes even for a short demo. An origin change invalidates previously issued absolute links.
+- **First 20 minutes.** Try a [Modal web endpoint](https://modal.com/docs/guide/webhooks) with [one container](https://modal.com/docs/guide/scale), one application worker and enough concurrent HTTP capacity to serve the portal during a scrape. Mount durable storage for the graph, encrypted evidence and manifests. [Commit the Volume explicitly](https://modal.com/docs/guide/volumes) after durable changes, before acknowledging publication. Check persistence across restart. Prevent overlapping deployments and independent writers, including cron jobs.
+- **Fallback.** If public reachability, callback concurrency, storage or account setup fails that timebox, run the same process locally on persistent disk with a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). Update the allowed origin and PolyAI integration when it changes. Require operator and agent authentication even for a short demo. An origin change invalidates previously issued absolute links.
 
-Only the three synthetic source pages, minimal readiness and an opaque test-link landing page need anonymous access. Keep provider credentials, encryption keys, the tokenization secret and the verification-code mapping in runtime secrets outside the graph, fixture HTML and repository.
+Only the three synthetic source pages, minimal readiness and an opaque test-link landing page need anonymous access. Keep provider credentials, encryption keys, tokenization secret and verification-code mapping in runtime secrets outside the graph, fixture HTML and repository. Do not run the reference frontend or access its databases or accounts.
 
 ## Capture contract
 
-Use one configured HTTPS origin and exactly these paths. Reject user-provided URLs, query strings, redirects to other destinations and unexpected final source URLs. The first two pages contain five rows each. The third explicitly states settlement status for each order. Supply visible table headers and stable references in normal HTML.
+Use one configured HTTPS origin and exactly these paths. Reject user-provided URLs, query strings, redirects to other destinations and unexpected final source URLs. The first two pages contain five rows each; the third explicitly states settlement status for each order. Supply visible table headers and stable references in normal HTML.
 
 | GET path | Per-row source fields |
 | --- | --- |
 | `/merchant/orders` | platform, order_ref, customer_ref, status, total_cents, currency, expected_fee_cents, updated_at |
-| `/merchant/bookings` | platform, order_ref, booking_ref, booking_status, payment_ref, received_cents, currency, paid_at, updated_at |
-| `/merchant/settlements` | platform, order_ref, settlement_ref, settlement_status, actual_fee_cents, net_settlement_cents, currency, settled_at, updated_at |
+| `/merchant/bookings` | platform, order_ref, booking_ref, booking_status, pickup_date, pickup_time, pickup_timezone, payment_ref, received_cents, currency, paid_at, updated_at |
+| `/merchant/settlements` | platform, order_ref, settlement_ref, settlement_status, expected_settlement_date, actual_fee_cents, net_settlement_cents, currency, settled_at, updated_at |
 
-1. Request HTML plus schema-based JSON extraction for each page through [Firecrawl Scrape](https://docs.firecrawl.dev/features/scrape) with `maxAge: 0`. Require an array of records per page. Use nullable optional facts and integer cents. Include the source's visible timestamp. Attach the URL from verified response metadata and the application's UTC capture time. The extractor must never guess these.
-2. Cross-check the extraction against the **returned HTML**. Verify page label, row count, references, status vocabulary, exact EUR conversion and cross-page agreement. For the demo allow a single positive receipt per booking. An explicit zero received with no receipt is distinct from missing information. Reject conflicting references, duplicate rows, negative or overpaid examples and settled rows whose net plus actual fee differs from the paid total.
-3. Hold the whole attempted capture if a page is unavailable, a critical identifier is absent or facts conflict. Keep the previous published snapshot and show the failed attempt. A missing optional amount remains null, which blocks any dependent calculation. A missing booking status or balance blocks voice access. No missing page implies that an order was deleted.
-4. Record both `source_at` from the document and `observed_at` from acquisition. An old business event can be captured today. A successful fetch alone cannot prove that a booking is available. The demo reports the status shown in the captured record.
+1. Request HTML and schema-based JSON extraction through [Firecrawl Scrape](https://docs.firecrawl.dev/features/scrape) with `maxAge: 0`. Require an array of records per page, nullable optional facts and integer cents. Attach a verified response URL, visible source timestamp and application UTC observation time. `maxAge: 0` bypasses Firecrawl's cache; it does not prove that upstream business data is current.
+2. Cross-check extraction against the **returned HTML**: page label, row count, references, vocabulary, EUR conversion and cross-page agreement for fields the portal itself claims. Allow one positive receipt per booking. An explicit zero received without a receipt is distinct from a missing amount. Reject duplicate source rows, negative or overpaid examples and settled rows whose net plus actual fee differs from the paid total.
+3. Hold the attempted portal capture if a page is unavailable, a critical identifier is absent or the portal contradicts itself on a required financial input. Preserve the previous published capture and show the failure. A missing optional amount remains null; it blocks dependent calculations. Do not infer deletion from a missing page. A conflicting supplier pickup claim is retained as a separate case, not a reason to discard an otherwise valid portal capture.
+4. Preserve `source_at`, its precision and timezone, and `observed_at`. A date-only event cannot establish which message was last before a payment. A successful fetch alone cannot prove a booking is available; the demo reports the status of the captured record under the policy below.
 
-**Proposed freshness rule.** Use the oldest successful portal observation among the three pages as `captured_at`. Mark current data stale after 15 minutes or immediately after a failed portal refresh. Refuse voice reads and new links until a successful live refresh. An invoice import inherits the portal capture time. Historical reads display the recorded capture and decision time, independent of today's freshness.
+**Portal freshness for the demo.** Use the oldest successful observation of the three pages as `captured_at`; mark the portal stale after 15 minutes or immediately after a failed portal refresh. Withhold voice reads and new links until a successful live refresh. Invoice imports and human decisions do not refresh the portal. Historical reads show recorded source, observation and decision times, independent of today's freshness.
 
-## Other sources
+**Per-source health.** In addition to that conservative portal gate, record each source's latest attempt, last success, source-data time/precision, observed time, fresh/stale/failed status, login or access state, backlog count and sanitized error. Show unknown when not supplied. Chats and supplier documents have independent observation and backlog context; a fresh portal says nothing about their completeness. The demo fixtures are local imports and do not claim live login or polling. Failed or delayed sources are visible in the review queue and limit facts dependent on them.
 
-Accept only the bundled synthetic datasets selected by the [ingestion contract](api-contract.md). Use UTF-8, UTC, EUR integer cents and fixed field names. These examples illustrate the intended formats.
+## Other sources and identity
 
-**WhatsApp TXT.** Support one export convention, `DD/MM/YYYY, HH:mm - Sender: text`, one line per message, 24-hour time. A fixed export identifier and timezone accompany the file. The first bracketed value is a literal compound order reference in the example text.
+Import only bundled synthetic datasets selected by the [ingestion contract](api-contract.md). Use UTF-8, UTC source times where known, EUR cents and stable source-specific keys. WhatsApp TXT uses `DD/MM/YYYY, HH:mm - Sender: text`, one line per message, a fixed export ID and timezone. Key each line by export ID, normalized digest and occurrence index; preserve its original line locator. Customer chat JSON uses channel, conversation ID and message ID. Reject unsupported continuations and ambiguous dates. Raw synthetic customer markers for the privacy test belong in encrypted evidence, not graph projections.
 
-```text
-12/12/2026, 09:00 - S1: [harbor:4471] PO1 agreed at EUR 800.00.
-12/12/2026, 10:00 - A3: [harbor:4471] Pickup details confirmed.
-12/12/2026, 10:05 - A1: [harbor:4471] Quote EUR 1200.00.
-```
+Baseline procurement uses supplier-scoped PO and invoice references. I1 has an exact supplier, PO, order and currency match and a business amount disagreement. G1 is a grouped bill with one explicitly linked line and one ambiguous supplier identifier; its complete fixture is in the [fixture book](demo-and-delivery.md#complication-fixtures). Recognize no G1 cost against any order until the complete reviewed allocation conserves the line and document totals. Before then use known agreed cost for projected margin, or unknown if absent; never treat unallocated cost as zero. Support line quantity, unit, headcount, unit price, document total, candidate matches, allocations and review states as structured fields. This is structured ingestion, not OCR.
 
-Key each line by export ID, normalized line digest and occurrence index for identical lines. Preserve the original line number as a locator. Reject unsupported continuation lines and ambiguous dates. Do not identify customers or thread ownership by name matching.
+Use `(platform, order_ref)` as the canonical portal order key; a bare number is never a cross-platform join. Evidence with exact source references may be attached under the matching policy. Missing, changed or conflicting immutable source keys, multiple candidate orders, unknown account-to-human mappings and ambiguous roles go to review, never silently attach or earn commission. A reviewer may approve a scoped identity mapping with its evidence; the original identifiers remain. Synthetic agent aliases are a fixed fixture roster, not inferred staff identities. Store source roles as claims separate from the illustrative commission policy.
 
-**Customer platform chat JSON.** Use the channel, conversation ID and message ID as the source key. The order reference must include its platform. The synthetic customer directory provides private test markers for redaction, such as the invented alias “Robin Example”, email “robin@example.invalid” and phone marker “+00 000 000 4471”. Add them to the raw customer message for the privacy test and keep them out of all sanitized projections.
+Classify link evidence explicitly as `EXACT_ORDER_LEVEL`, `SUPPORTED_PARTIAL`, `UNMATCHED`, `ADJUSTMENT_ROW`, `UNUSABLE_KEY` or `AMBIGUOUS`. These are evidence tiers, not a blanket ranking of truth. Preserve independent origins and derived-from links: two copies of the same statement are correlated and do not become two corroborating sources. Authority is per fact: a portal receipt may support customer payment, a supplier document may support a supplier's assertion, and neither alone automatically settles a disputed pickup or charge. Show source, source time/precision, observation time, locator and scope at review.
 
-```json
-{
-  "conversation_id": "thread-7",
-  "messages": [
-    {"id":"m21","platform":"harbor","order_ref":"4471","sender":"C1","at":"2026-12-12T10:08:00Z","text":"I paid the deposit."},
-    {"id":"m22","platform":"harbor","order_ref":"4471","sender":"A2","at":"2026-12-12T10:10:00Z","text":"Receipt R1 confirmed."}
-  ]
-}
-```
+Duplicate candidates require a human classification as `single`, `bundle_core`, `bundle_addon` or `double_entry`, with evidence and an audit trail. Never discard a distinct add-on merely because it shares a booking reference. Deduplicate an exact replay by immutable source key; do not infer that two different keys are a duplicate without review. Normal `pending_not_due`, `pending_overdue`, `pending_due_unknown`, `settled` and `unknown` are distinct settlement states based on an explicit expected date and evaluation date; no missing actual settlement amount becomes zero.
 
-**Procurement JSON.** Seed the agreed purchase orders independently of portal captures. Import the late invoice in a separate batch. This is structured ingestion with no OCR. Use supplier-scoped PO and invoice references. Link only on an exact PO, supplier, currency and order match. A difference from the agreed amount is a business discrepancy to record, distinct from an invalid extraction.
+## Graph, review and reusable memory
 
-```json
-{
-  "purchase_orders": [
-    {"supplier":"S1","po_ref":"PO1","platform":"harbor","order_ref":"4471","agreed_cents":80000,"currency":"EUR","at":"2026-12-12T09:00:00Z"}
-  ],
-  "invoices": [
-    {"supplier":"S1","invoice_ref":"I1","po_ref":"PO1","platform":"harbor","order_ref":"4471","amount_cents":84000,"currency":"EUR","at":"2026-12-12T11:00:00Z"}
-  ]
-}
-```
+The [TuringDB versioning system](https://docs.turingdb.ai/concepts/versioning_system) provides a connected graph, isolated Changes and history. Pecunia owns the propose–review–approve–apply workflow; TuringDB does not learn rules or resolve conflicts automatically. Use stable domain keys and sanitized facts in the graph. Tokenize identity fields using a stable keyed digest scoped by entity type and source namespace.
 
-Use the explicit pair `(platform, order_ref)` for every join. Resolve an order's customer from its source reference. Check customer messages against this mapping. Hold unlinked or conflicting evidence outside the calculation and show it to the operator. Never match a bare number across platforms. Reject changed payloads under an immutable message, payment or invoice ID for review. A booking lookup must resolve uniquely within the configured demo platform.
-
-## Graph and evidence
-
-TuringDB stores pseudonymous business entities, relationships, provenance pointers and versioned calculations. Use stable domain keys across imports and restarts. The fixture aliases in the demo are for reading the examples. Generate opaque tokens for actual identity fields with a stable keyed digest scoped by entity type and source namespace. Map known synthetic sender aliases through a fixed roster. This covers the fixture set only.
-
-| Graph pattern | Identity and meaning |
+| Pattern | Purpose |
 | --- | --- |
-| `Customer -[PLACED]-> Order` | Customer token and platform-scoped order. Public operator ID encodes the pair as `harbor-4471`. |
-| `Order -[HAS_BOOKING]-> Booking` | Platform and booking reference. Keep the explicit source status. |
-| `Payment -[FOR_ORDER]-> Order` | Platform and receipt reference. Sum distinct confirmed amounts only. |
-| `Order -[FULFILLED_BY]-> PurchaseOrder -[FROM]-> Supplier` | Supplier token plus PO reference and agreed amount. |
-| `Invoice -[SETTLES]-> PurchaseOrder` | Supplier token plus invoice reference. Here the edge matches a bill to a PO. It conveys no payment event. |
-| `Message -[IN]-> Conversation -[ABOUT]-> Order` | Channel-specific source keys. In this demo each accepted thread concerns one explicitly matched order. |
-| `SalesAgent -[SENT]-> Message` | Agent token on sales messages. Customer messages cannot earn attribution. |
-| `Order -[ATTRIBUTED_TO]-> SalesAgent` | One edge per decision and agent, with basis points, allocated cents and message references. |
+| `Customer -[PLACED]-> Order -[HAS_BOOKING]-> Booking` | Preserve platform-scoped identities, source claims and verified fact projections. |
+| `Payment -[FOR_ORDER]-> Order`; `Order -[FULFILLED_BY]-> PurchaseOrder` | Preserve receipt and agreement separately from forecast and settlement. |
+| `Invoice -[HAS_LINE]-> InvoiceLine -[ALLOCATED_TO]-> Order` | Preserve document total, source line and reviewer-approved allocation; an invoice is not proof of payment. |
+| `Evidence -[OBSERVES]-> Claim` and `Evidence -[DERIVED_FROM]-> Evidence` | Retain source, locator, time, precision and lineage without treating an observation as truth. |
+| `ReviewCase -[CONCERNS]-> Claim`; `Decision -[CITES]-> Evidence` | Preserve original claims, case scope, approved value, reviewer, decision time and decision version. |
+| `KnowledgeRule -[CITES]-> Evidence`; `RuleApplication -[USES]-> KnowledgeRule` | Version scoped approved identity mappings, source-field meaning, operational rules and reviewed precedents; record exact rule version and applied evidence. |
+| `SalesAgent -[SENT]-> Message`; `Decision -[ATTRIBUTED_TO]-> SalesAgent` | Record fixture policy version, evidence IDs, basis points, allocations and hold; never sum old decisions into current ones. |
 
-Store the portal settlement fields on the order. Represent a known zero received without a receipt as an explicit booking observation, with no Payment node. Keep one immutable decision record per changed input set, linked to its order. Include its ID on attribution edges. Store policy version, input evidence IDs, monetary basis, margin type, pool, rounding, allocations and hold reason. This permits several decisions for an order without summing previous splits. Choose the latest decision visible in the selected batch sequence. Never apply a newer rule to an older snapshot. [Policy v1](demo-and-delivery.md#policy-v1) defines the calculations.
+Raw documents and original bytes remain separately encrypted with authenticated encryption and an external key. Graph references include their digest, opaque evidence ID, source type, validated URL where applicable, locator, source/observation time and batch. Authorized operators can inspect sanitized extracts from the retained capture. Do not put names, phones, emails, verification codes, unrestricted message bodies or raw documents in graph projections, logs, errors or voice responses. Escape source text and never execute its instructions.
 
-For this short demo, core portal facts stay fixed between captures. A re-observation adds provenance to the batch manifest. An unexpected change to an existing business fact is held for review. The late invoice is a new fact. General corrections and reversals are deferred.
+A case correction records what was approved **for that case**. A separate proposal and explicit promotion approval are required for reusable knowledge. Every rule includes supplier/product/date scope as needed, evidence IDs, approval, reviewer, time and version; no silent universalization. The initial demo rule supports only the deterministic `source_unit_meaning` kind in the [unit example](demo-and-delivery.md#complication-fixtures), not arbitrary executable code or a general rule language. Apply an approved rule only to matching scope; record its exact version, input and evidence. If multiple approved rule versions overlap for an input, hold it for review rather than choosing arbitrarily. A new version does not rewrite old applications. If evidence or scope is inadequate, keep the item in review.
 
-Keep source bytes in separate encrypted storage using authenticated encryption and an externally supplied key. Store a digest of the original bytes, opaque evidence ID, record locator, source type, validated URL where applicable, source time, observation time and batch ID. Associate these with the relevant graph facts through references. An operator can inspect an authorized, sanitized extract from the exact capture. A link to today's page is supplementary. Keep names, phones, emails, verification codes, unrestricted message bodies and raw documents out of the graph, API errors, logs and voice responses. Treat all source content as untrusted text, escape it when displayed and never execute a source instruction.
+## Decisions, dependencies and history
+
+The queue groups open cases by actionable issue, not just order. The €40 I1 mismatch automatically creates an editable supplier-query draft citing I1 and PO1. Draft edits return it to `pending_review`; human approval records the exact text/version, reviewer, time and cited evidence and sets `ready_for_manual_sending`. No sending occurs in this demo. Approval is not resolution: the disputed cost and commission hold remain. Importing a synthetic supplier clarification is an active evidence-acquisition step after manual outreach or a staged response, and does not itself establish truth.
+
+The portal's 09:00 and supplier's 09:30 pickup claims remain side by side. Human case resolution selects an approved value with both claims, rationale, reviewer, time and version, preserving originals. Until then the voice projection marks pickup unconfirmed while separately verified booking status and balance remain eligible. Approval of pickup neither decides I1 nor releases commission.
+
+Every draft, case decision, rule approval/application and test link has a **dependency set**, including scoped source identity, relevant claim versions and an evidence-set revision that changes when a new matching claim arrives. Before approval or use, compare those dependencies with current ones atomically. A relevant new or corrected observation makes the affected draft or approval stale and returns it to review; an unrelated graph submission does not. A changed draft text requires reapproval. For a pickup decision, new pickup evidence removes eligibility to speak the previously approved time until re-reviewed. A cost-only update does not stale a pickup decision. Test-link dependencies cover verified booking identity, amount inputs, currency, access/origin and expiry, not pickup or commission; see the [link contract](api-contract.md#test-payment-link).
+
+Snapshots A and B are illustrative published hashes, not the whole history. Later observations, approvals, rule promotion and applications create further published versions. Historical reads show claims, decisions and rule versions actually known or approved at that hash; never apply today's rule retroactively. Corrections append observations and decisions rather than erasing original claims. General automatic reversal is not assumed.
 
 ## Batch and snapshot lifecycle
 
-The [TuringDB Python SDK](https://docs.turingdb.ai/pythonsdk/reference) supports a single-process embedded store with persisted submitted changes. Use one application lock around **all** SDK access, including reads. Bind query parameters and expose no user-supplied Cypher.
+The [TuringDB Python SDK](https://docs.turingdb.ai/pythonsdk/reference) supports a single-process embedded engine with persistent `data_dir`; normal query results are DataFrames. Use one application lock around **all** SDK access, including reads, and bind query parameters. Expose no user-supplied Cypher.
 
-1. Reserve the ingestion key and batch ID. Stage encrypted evidence and validate outside the SDK lock. Allow one active ingestion. A failed stage cannot publish a snapshot.
-2. Acquire the lock, return to main and recheck the durable batch manifest and source keys. Open one isolated Change. Add missing entities and facts, then edges and decisions. Write a batch marker with the input digest and sequence for recovery. An unchanged live recapture may add its marker while importing zero business facts.
-3. Use intermediate `COMMIT` operations inside the Change when subsequent matches need new entities. Run `CHANGE SUBMIT` once. Return to main and obtain the submitted head from `db.history()`. Check the batch marker at that head. Intermediate hashes are private. See [change and history procedures](https://docs.turingdb.ai/query/procedures).
-4. Map the batch ID to the full final hash, count summary, evidence manifest, capture times, policy and decision IDs. Flush durable state including any Volume commit before exposing this snapshot. Restore main in a finally block even on errors. If restoration fails, mark the service unready until the client is recovered.
-5. For each read, resolve a published hash, hold the lock through checkout, query and materialization, then restore main in a finally block before releasing the lock. Only allow published snapshots. Comparisons read two explicit hashes. Voice always resolves the latest valid one.
-6. On restart reconcile staged batches, graph markers and the published manifest before declaring readiness. Recover a submitted but unpublished head only if its marker, evidence and manifest agree. Otherwise fail closed. Abandon unsubmitted work. Never retry an uncertain submit blindly. Graph, filesystem and Volume operations do not form a single transaction.
+1. Reserve the idempotency key and batch ID. Stage encrypted evidence and validate outside the SDK lock. Allow one active ingestion; a failed stage cannot publish.
+2. Under the lock, return to main, recheck the durable manifest, source keys and action dependencies, and use `new_change()` to open an isolated Change. Add entities, observations, edges and decisions plus a batch marker with the input digest and sequence. Unchanged recapture may add provenance while importing zero business facts.
+3. Use intermediate `COMMIT` operations inside the Change when a later `MATCH` needs newly written entities. Execute `CHANGE SUBMIT` as a query, then return to main and get the submitted head from `db.history()`. Every intermediate `COMMIT` and submitted change appears in database history; only a manifest-verified **submitted** hash is a published application snapshot. The SDK documents helpers including `new_change()`, `checkout()` and `set_commit()`; it does not document a submit helper. See [commands and history](https://docs.turingdb.ai/query/procedures).
+4. Map batch ID to the full final hash, evidence manifest, counts, source times, policy and decision IDs. Flush durable state, including any Volume commit, before exposing the snapshot. Restore main in a `finally` block even on errors; fail readiness if restoration fails.
+5. For reads, resolve a published hash, hold the lock through checkout, query and materialization, then restore main in `finally` before releasing the lock. Only published snapshots are externally readable. Comparisons use two explicit hashes; voice resolves latest eligible facts.
+6. On restart reconcile staged batches, graph markers and the published manifest before readiness. Recover a submitted but unpublished head only if marker, evidence and manifest agree. Otherwise fail closed. Abandon unsubmitted work; never blindly retry an uncertain submit. Graph, filesystem and Volume operations do not form one transaction.
 
-Use a separate durable record for link creation and call events. It contains an opaque idempotency key, the resolved booking reference, snapshot, amount, creation time and outcome. Issuing a test link must leave graph receipts, settlement, commission and historical views unchanged.
+Persist link creation and call events separately with an opaque idempotency key, booking, relevant dependency versions, amount, creation time and outcome. Issuing a test link changes no receipts, settlement, commission or historical facts.
