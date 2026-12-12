@@ -15,25 +15,29 @@ flowchart LR
     B --> FC
     S --> FC
     FC --> V["Validate against captured HTML"]
-    W["WhatsApp TXT and platform JSON"] --> N["Match references and tokenize"]
-    P["Purchase orders and invoice JSON"] --> N
+    M["Configured public competitor platforms"] --> FMC["Live Firecrawl crawl or scrape"]
+    FMC --> MV["Offer observations and candidate matches"]
+    MV --> G
+    MV --> Q
+    W["Synthetic chats"] --> N["Record claims and match candidates"]
+    P["Synthetic supplier documents"] --> N
     V --> N
     V --> R["Encrypted evidence store"]
     W --> R
     P --> R
-    N --> G["Embedded TuringDB · one writer"]
-    N --> H["Unlinked evidence for review"]
-    G --> D["Operator views and snapshot comparison"]
-    H --> D
-    R -->|"Sanitized extracts"| D
-    G -->|"Latest verified facts"| A["Restricted voice API"]
-    C["PolyAI browser call"] -->|"Booking and code"| A
-    A -->|"Status and balance"| C
+    N --> G["TuringDB · observations, decisions and scoped knowledge"]
+    N --> Q["Review queue · evidence and editable drafts"]
+    G --> Q
+    R -->|"Sanitized extracts"| Q
+    Q -->|"Human reviews and approves"| G
+    G -->|"Latest independently verified facts"| A["Restricted voice API"]
+    C["PolyAI customer browser call"] -->|"Booking and code"| A
+    A -->|"Status, balance and safe pickup state"| C
     A -->|"On request"| L["Test link and event"]
-    L --> D
+    L --> Q
 ```
 
-A portal fixture has only one consumer, its HTML renderer. No arrow goes directly from merchant data into the graph. A test link records an event without adding a payment.
+The portal fixture has only its HTML renderer as a consumer. There is no direct arrow from portal data into the graph. A draft is ready for manual sending only after human approval; the diagram does not imply external delivery. A test link records an event without adding a payment.
 
 ## What changes during the demo
 
@@ -44,35 +48,65 @@ sequenceDiagram
     participant FC as Firecrawl
     participant Portal as Synthetic HTML
     participant DB as TuringDB
-    participant Voice as PolyAI browser call
+    participant Voice as PolyAI customer browser call
+    participant Markets as Configured public competitor platforms
     Operator->>App: Capture baseline
-    App->>FC: Fresh schema extraction
+    App->>FC: Fresh extraction
     FC->>Portal: Read three HTML pages
     Portal-->>FC: Orders, bookings and settlements
     FC-->>App: Captured HTML and extracted fields
     alt Valid capture
-        App->>DB: Submit baseline with chats and POs
-        DB-->>App: Submitted hash A
-        App-->>Operator: EUR 340 projected margin
+        App->>DB: Submit claims, chats and POs
+        DB-->>App: Published hash A
+        App-->>Operator: Pickup conflict and M1 unit case
         Operator->>App: Import invoice I1
-        App->>DB: Submit invoice and revised decision
-        DB-->>App: Submitted hash B
-        App->>DB: Read A and B, restore main
-        App-->>Operator: EUR 40 mismatch and EUR 300 projected margin
+        App->>DB: Submit I1 and prepared draft
+        DB-->>App: Published hash B
+        App-->>Operator: EUR 40 mismatch; draft beside evidence
+        Operator->>App: Edit and approve draft
+        App-->>Operator: Ready for manual sending; dispute still open
+        Voice->>App: Verify booking and synthetic code
+        App->>DB: Read latest eligible facts
+        DB-->>App: Confirmed; EUR 300 due; pickup unconfirmed
+        App-->>Voice: Status, balance, currency, freshness and pickup state
+        Voice->>App: Request test link after caller agrees
+        App-->>Voice: Test link created or reused
+        Operator->>App: Approve pickup decision with evidence
+        App->>DB: Publish reviewed value; preserve both claims
+        Operator->>App: Review M1, separately approve scoped rule
+        App->>DB: Publish case decision and rule version
+        Operator->>App: Import held-out grouped invoice G1
+        App->>DB: Record rule application and ambiguous candidate
+        App-->>Operator: Show 2 vehicles and 4 travelers; request identity review
+        Operator->>App: Request configured multi-platform capture
+        App->>FC: Crawl or scrape selected public sources
+        FC->>Markets: Fetch offers
+        Markets-->>FC: Public pages if accessible
+        FC-->>App: Observations with source and time
+        App->>DB: Publish offers and scoped candidate matches
+        App-->>Operator: Compare terms; review opportunity
     else Capture failed
         App-->>Operator: Hold batch and show last good capture
     end
-    Voice->>App: Verify booking and synthetic code
-    alt Verified and fresh
-        App->>DB: Read latest booking and receipts
-        DB-->>App: Confirmed and EUR 300 due
-        App-->>Voice: Status, balance, currency and freshness
-        Voice->>App: Request test link after caller agrees
-        App-->>Voice: Test link created or reused
-        App-->>Operator: One test link event
-    else Unverified or stale
-        App-->>Voice: No booking facts
-    end
 ```
 
-The [fixture book](demo-and-delivery.md#fixture-book) explains why the two €300 amounts coincide. Only the customer's balance is eligible for the voice response.
+The [fixture book](demo-and-delivery.md#fixture-book) explains the two €300 amounts, the separate 09:00/09:30 conflict and the later grouped-bill allocation. Approval of pickup or a query draft does not resolve the cost dispute. Only the customer's balance and eligible booking facts reach voice.
+
+## Production streaming target
+
+```mermaid
+flowchart LR
+    Sources["Source observations · periodic pages and other events"] --> Log["Durable event log and evidence pointers"]
+    Log --> Normal["Idempotent normalization and deduplication"]
+    Normal --> Match["Indexed product matching and scoped reconciliation"]
+    Normal --> Quarantine["Schema or identity review"]
+    Match --> Batch["Bounded graph microbatches"]
+    Batch --> History["Published TuringDB history · offsets and markers"]
+    History --> Read["Versioned read models"]
+    Read --> Desk["Review and commercial opportunities"]
+    Read --> Voice["Verified voice facts"]
+    Log --> Health["Backpressure, lag and replay"]
+    Batch --> Health
+```
+
+This is an unmeasured production target, not the five-hour demo runtime. Firecrawl's periodic capture delay is separate from internal processing latency. Customer reads and operator approvals retain capacity during crawler bursts.

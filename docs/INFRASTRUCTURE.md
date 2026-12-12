@@ -1,5 +1,7 @@
 # Infrastructure
 
+> Early notes. The hourly-snapshot ingest described below is superseded for the demo by the [architecture](architecture.md) (manual captures, review queue, company memory). Where they differ, the architecture wins.
+
 ## Front-end
 
 | Piece | Role |

@@ -2,6 +2,8 @@
 
 Beyond the demo, the TuringDB graph can serve as a company-specific memory about suppliers. Today's schema ([INFRASTRUCTURE](INFRASTRUCTURE.md#graph-schema-turingdb)) reconciles orders, purchase orders, invoices and commissions. This note proposes a layer on top that records what the company knows, was promised and has judged about each supplier, over time.
 
+This extends the company memory defined in [Architecture](architecture.md#graph-review-and-reusable-memory) and [Product](PRODUCT.md). It adds supplier-specific entities and sources. Reusable knowledge still needs the separate human approval and scope that those documents require.
+
 **Status: proposal.** It is outside the five-hour demo scope in [Product](PRODUCT.md). Nothing here is built. Vector-search and constraint support in the TuringDB Community Version is unchecked, so confirm it before depending on [semantic retrieval](#6-semantic-retrieval-next-to-the-graph).
 
 ## What exists already

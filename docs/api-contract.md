@@ -1,37 +1,46 @@
 # Pecunia API contract
 
-Proposed HTTP contract for the demo. These are Pecunia's downstream routes. The merchant publishes [three HTML pages](architecture.md#capture-contract) and offers no data API. No route accepts a source URL, arbitrary Cypher or free-form agent instruction.
+Proposed HTTP contract for the demo. These are Pecunia's downstream routes. The merchant publishes [three HTML pages](architecture.md#capture-contract) and offers no data API. Public competitor sources are configured separately by source ID. No route accepts a source URL, arbitrary Cypher, executable rule or free-form agent instruction.
 
 ## Conventions
 
-Use HTTPS, JSON, UTF-8, UTC timestamps in RFC 3339 form and integer EUR cents. Missing monetary facts are null. IDs and codes are strings, preserving leading zeros. Snapshot strings in examples are illustrative labels. On the wire use the full submitted hash returned by ingestion. Do not accept an abbreviation, an internal commit, a branch, or a caller-supplied historical snapshot on voice routes.
+Use HTTPS, JSON, UTF-8, UTC RFC 3339 timestamps and integer EUR cents. Preserve date-only source precision. Missing monetary facts are null. IDs and codes are strings, preserving leading zeros. Snapshot labels in examples are illustrative; on the wire use full published submitted hashes. Do not accept an internal commit, branch or caller-supplied historical snapshot on voice routes.
 
 | Route | Access | Success |
 | --- | --- | --- |
 | `GET /health` | Public | 200 when storage and graph are ready |
 | `POST /api/admin/ingest` | Operator | 200 with published batch |
-| `GET /api/orders` | Operator | 200 with order summaries |
-| `GET /api/orders/{id}` | Operator | 200 with financial detail, attribution and evidence |
+| `GET /api/reviews` | Operator | 200 with actionable cases and source health |
+| `GET /api/competitors` | Operator | 200 with offer observations and comparison context |
+| `GET /api/reviews/{id}` | Operator | 200 with claims, evidence, dependencies and draft/decision state |
+| `PUT /api/reviews/{id}/draft` | Operator | 200 with saved editable draft, pending review |
+| `POST /api/reviews/{id}/draft/approve` | Operator | 200 with draft ready for manual sending |
+| `POST /api/reviews/{id}/decision` | Operator | 200 with case-specific decision |
+| `POST /api/memory/proposals` | Operator | 201 with a scoped rule proposal |
+| `POST /api/memory/proposals/{id}/approve` | Operator | 200 with approved rule version |
+| `GET /api/orders`, `GET /api/orders/{id}` | Operator | 200 with summaries or financial detail and evidence |
 | `POST /api/voice/booking` | Voice service plus customer verification | 200 with allowlisted facts |
 | `POST /api/voice/payment-link` | Voice service plus customer verification | 201 for creation, 200 for reuse |
 
-Use distinct operator and voice API keys in `X-API-Key`. The server-rendered dashboard can instead use an authenticated operator session with a secure, HTTP-only same-site cookie and CSRF protection for writes. Keep the keys server-side. Use [PolyAI's managed API integration](https://polyai.github.io/adk/reference/resources/api_integrations/) to configure the voice credential. A valid key identifies the service. Both voice actions must also check the booking and synthetic verification code against the configured demo mapping. Do not log codes, keys, link tokens or request bodies.
+Use separate operator and voice API keys in `X-API-Key`. The server-rendered dashboard can instead use an authenticated operator session with secure, HTTP-only same-site cookie and CSRF protection for writes. Keep keys server-side. Configure voice credentials via [PolyAI's managed API integration](https://polyai.github.io/adk/reference/resources/api_integrations/). Both voice actions also verify the booking and synthetic code against the configured demo mapping. Do not log codes, keys, link tokens or request bodies.
 
-All protected responses use `Cache-Control: no-store`. Refuse unknown request fields. Use short timeouts for voice lookups and bounded retry for transient failures. Rate-limit verification by service and call session. Use the same failure body for an unknown booking, ambiguous booking or incorrect code.
+All protected responses use `Cache-Control: no-store`. Refuse unknown fields. Use short voice timeouts, bounded retries and rate limits by service and call session. Use the same failure body for unknown or ambiguous booking and incorrect code. Action writes require an operator identity and `Idempotency-Key`; record actor, request and result. An identical retry returns the original result, while conflicting key reuse returns 409.
 
-## Readiness
+## Readiness and ingestion
 
-`GET /health` returns only `{"ready":true}` or 503 with `{"ready":false}`. Readiness requires a usable graph, keys and reconciled manifests. An empty initialized database can be ready. The endpoint does not probe partners or guarantee fresh source data.
+`GET /health` returns only `{"ready":true}` or 503 with `{"ready":false}`. Readiness requires a usable graph, keys and reconciled manifests; it does not probe partners or guarantee fresh sources.
 
-## Ingestion
-
-`POST /api/admin/ingest` requires an `Idempotency-Key` header scoped to the operator and request. Use one of three input selections.
+`POST /api/admin/ingest` requires an `Idempotency-Key` and one selection:
 
 | Body | Effect |
 | --- | --- |
-| `{"batch":"baseline"}` | Scrape all portal pages live, then combine with bundled chats, agreed POs and the settled order's invoice. |
-| `{"batch":"late_invoice"}` | Add invoice I1 to an existing matched PO. Preserve the portal observation time. |
-| `{"batch":"refresh"}` | Recapture all three pages live against the current ledger. Keep prior documents and decisions. |
+| `{"batch":"baseline"}` | Scrape all portal pages live; import bundled chats, agreed POs, the settled order's invoice and the separate unit-meaning case evidence. |
+| `{"batch":"late_invoice"}` | Add I1 to the matched 4471 PO, create its mismatch case and prepare the draft. Preserve portal observation time. |
+| `{"batch":"grouped_invoice"}` | Import held-out synthetic G1 with its two lines after rule approval; apply the uniquely applicable in-scope rule, leave the ambiguous line unallocated and queue candidate review plus an editable clarification draft. |
+| `{"batch":"supplier_clarification"}` | Import the bundled synthetic response for G1 as a new observation; it is evidence for human review, not an automated outbound contact or decision. |
+| `{"batch":"refresh"}` | Recapture all portal pages live and retain other documents and decisions. |
+| `{"batch":"competitor_fixture"}` | Import the clearly labelled anonymous synthetic competitor observations for normalization and mapping tests; this is not a live external capture. |
+| `{"batch":"competitor_refresh","source_ids":["MarketplaceA","ResellerB"]}` | Capture configured public competitor listings through Firecrawl; source IDs select server-side allowlisted sources, never arbitrary URLs. Publish successful observations with per-source results. |
 
 ```json
 {
@@ -40,20 +49,51 @@ All protected responses use `Cache-Control: no-store`. Refuse unknown request fi
   "submitted_at":"2026-12-12T11:02:00Z",
   "captured_at":"2026-12-12T10:58:00Z",
   "imported":{"orders":0,"bookings":0,"payments":0,"purchase_orders":0,"invoices":1,"messages":0},
-  "unlinked":0,
-  "review_required":1
+  "new_review_cases":1
 }
 ```
 
-Counts refer to new distinct business records in this batch. Review count is the number of orders held for an actionable discrepancy or ambiguous attribution at that snapshot. Repeating the same key and body returns the original batch result. A new key with identical source records may publish fresh capture metadata, with zero new business records. A conflicting reuse, missing prerequisite or concurrent ingestion returns 409. An unsuccessful attempt returns no published hash. After a timeout retry with the same key.
+Counts are new distinct business records. An identical key/body returns the original result; unchanged recapture under a new key may publish fresh capture metadata without duplicating records. Missing prerequisites, conflicting keys or concurrent ingestion return 409. An unsuccessful portal capture publishes no hash. For competitor capture, a failed source produces a visible source failure and no invented offer; independently successful source observations may be published with per-source status. Retry a timeout with the same key.
+
+## Review, source health and decisions
+
+`GET /api/reviews` defaults to latest and returns open issue-level cases, not just one row per order. Each includes a stable case ID, kind, affected source/order, state, next action, evidence tier, dependency revision and any draft status. Include per-source last attempt, last success, source time and precision, observed time, freshness, login/access state, backlog and sanitized error. Unknown values are null. In historical mode show health recorded at that snapshot and make all actions read-only.
+
+`GET /api/reviews/{id}` returns original claims and evidence locators alongside candidate identity links or classifications, any decision, and an editable draft where applicable. For I1, Pecunia prepares a question about €840 invoiced against €800 agreed. `PUT .../draft` saves operator-edited text and evidence citations as a new draft version in `pending_review`. `POST .../draft/approve` specifies that draft version and the current relevant dependency revision. It records the operator, time, evidence and exact approved text, then returns `ready_for_manual_sending`. There is no send endpoint. Approval does not resolve the mismatch or release the commission hold.
+
+For pickup, `POST .../decision` accepts the selected date, time and timezone, evidence IDs for both competing claims, a rationale and current dependency revision. It publishes a case-specific reviewed value with reviewer, time and decision version. Example after reviewing the portal and supplier claims:
+
+```json
+{
+  "kind":"pickup_resolution",
+  "approved_value":{"date":"2026-12-15","time":"09:30","timezone":"Europe/Paris"},
+  "evidence_ids":["portal-pickup-4471","wa-4"],
+  "rationale":"Reviewed both claims and accepted the supplier's pickup time for this booking.",
+  "dependency_revision":"pickup-4471-r1"
+}
+```
+
+A `unit_meaning_case` decision records the M1 case correction and its citations without creating a rule. Separate decision kinds handle reviewed identity mappings and duplicate/bundle classifications; another approves a complete grouped-bill allocation. Require the relevant evidence, chosen scope, reviewer, rationale and revision for each. Resolve `S-73` only after reviewing the clarification and candidates. Approve allocations only when all line assignments are unambiguous and the [conservation checks](demo-and-delivery.md#complication-fixtures) pass. Until the entire G1 allocation is approved, recognize no part as invoice cost for any order; retain the agreed basis for projections or unknown if it is missing. Show the known unallocated remainder, not a zero invoice cost. Do not conflate those decisions with the pickup or I1 dispute.
+
+For every action, the dependency revision fingerprints the relevant claims and their evidence-set membership, including newly arriving matching evidence; draft approval also checks the draft text version. Compare atomically at write. A meaningful relevant change makes an earlier affected approval or draft stale, and a stale write returns 409 with `stale_dependency`; a graph change outside that scope does not. A fresh re-observation of unchanged facts does not itself invalidate unrelated actions. Relevant new pickup evidence makes pickup unconfirmed again until re-reviewed. Historical decision records and original claims remain visible.
+
+## Company memory
+
+`POST /api/memory/proposals` accepts a case decision ID, supporting evidence, proposed scope and one of two bounded rule kinds: `source_unit_meaning` with supplier/product/date scope, source label `unit` and meaning `vehicle`; or `product_offer_mapping` with platform, source product ID, canonical product, exact/comparable match, reviewed variant fingerprint and effective dates. The proposal is not active. `POST /api/memory/proposals/{id}/approve` explicitly promotes it, with reviewed proposal version and current dependency revision. Record approver, time, evidence, scope and a new immutable rule version. No arbitrary DSL or model-authored executable rule is accepted.
+
+On a later in-scope line the application may normalize that field using the approved unit rule version; it records the rule version and both rule and input evidence. This does not establish traveler count, price, identity, payment or correctness of the charge. No approved in-scope rule means the meaning remains unknown and enters review. Multiple overlapping applicable approved rules also enter review rather than selecting an arbitrary version. A product mapping application likewise records the exact rule version and source evidence and is invalidated for review if its variant or scoped terms change. A corrected case is not automatically a rule, and historical reads never apply an approval that did not yet exist.
+
+## Competitor comparison
+
+`GET /api/competitors?product_id=<canonical-id>` returns each latest offer observation's platform/source ID, evidence locator, observed/source time and precision, source freshness and access state, match state (`proposed`, `exact`, `comparable`, `unmatched`), canonical product and reviewed mapping version if any. Include raw price/currency/basis, party, date, capacity, duration, pickup, mandatory fees/taxes, inclusions, cancellation and source-reported availability. Missing values are null. Separately include a normalized total and signed delta only when documented arithmetic is valid; an `exact_cheaper` verdict requires a reviewed exact variant and comparable terms. Otherwise return a reason instead of a definitive rank. The synthetic fixture is specified in the [demo](demo-and-delivery.md#competitive-comparison-fixture); actual external results are never fabricated.
+
+An operator uses the case-decision route to accept or reject a candidate match, with citations, scope, actor and dependency revision. Product mapping reuse requires a separate `product_offer_mapping` proposal and approval. Price, availability or terms changes can create a commercial opportunity case, distinct from an operational contradiction. Coalesce repeated changes to the same offer and expose the latest observed version plus history. A new observation or material variant/term change invalidates only the associated match or recommendation as its dependency set requires. Comparison events and an optional editable internal recommendation do not change merchant pricing; no external repricing route is in scope. Historical queries show the offer and mapping version known at that hash.
 
 ## Order reads
 
-Both reads take optional `?snapshot=<full-hash>`. Omission selects the latest published head. Include `snapshot`, `submitted_at`, `captured_at` and `freshness` in the response envelope. Freshness is `fresh`, `stale`, `historical` or `empty` using the [capture rule](architecture.md#capture-contract). Treat explicit past reads as read-only. Never substitute latest for an unknown hash.
+Both order reads take optional `?snapshot=<full-hash>`. Omission selects the latest published head. The envelope includes `snapshot`, `submitted_at`, `captured_at` and `freshness` (`fresh`, `stale`, `historical` or `empty`). Treat historical views as read-only and never substitute latest for an unknown hash.
 
-`GET /api/orders` adds an `orders` array. Each summary includes `id`, `booking_ref`, `booking_status`, `balance_cents`, `currency`, `settlement_status`, `margin_kind`, `margin_cents` and `review_reason`. Return all five rows, allowing local filtering by booking or order. Before first publication return an empty array with null snapshot and times. The operator dashboard may render current call events server-side separately from these historical records.
-
-`GET /api/orders/{id}` accepts a platform-scoped ID such as `harbor-4471`. The response adds the following detail to the summary. The example abbreviates the evidence list to one item. The full response must include every cited item, including financial inputs.
+`GET /api/orders` returns five portal orders with ID, booking reference/status, balance, settlement source status and derived due state, margin kind/amount and relevant review case IDs. Before publication return an empty array and null snapshot/times. `GET /api/orders/{id}` adds line allocations, pickup claims and decision, evidence and commission. The abbreviated B example below omits evidence details; the full response must include every cited financial and decision input.
 
 ```json
 {
@@ -64,10 +104,12 @@ Both reads take optional `?snapshot=<full-hash>`. Omission selects the latest pu
   "order":{
     "id":"harbor-4471","booking_ref":"4471","booking_status":"confirmed",
     "currency":"EUR","total_cents":120000,"received_cents":90000,"balance_cents":30000,
-    "settlement_status":"pending","actual_fee_cents":null,"net_settlement_cents":null,
+    "settlement_status":"pending","settlement_due_state":"pending_not_due",
+    "actual_fee_cents":null,"net_settlement_cents":null,
     "expected_fee_cents":6000,"agreed_cents":80000,"invoice_cents":84000,
     "discrepancy_cents":4000,"margin_kind":"projected","margin_cents":30000,
-    "review_reason":"invoice_mismatch",
+    "pickup":{"state":"unconfirmed","claims":["portal-pickup-4471","wa-4"]},
+    "review_cases":["pickup-4471","invoice-I1"],
     "commission":{
       "policy":"v1","basis_cents":30000,"pool_cents":3000,"state":"HELD",
       "allocations":[
@@ -76,37 +118,32 @@ Both reads take optional `?snapshot=<full-hash>`. Omission selects the latest pu
         {"agent":"A3","weight_bps":1000,"amount_cents":300,"message_ids":["wa-2"]},
         {"agent":"A4","weight_bps":0,"amount_cents":0,"message_ids":[]}
       ]
-    },
-    "evidence":[
-      {"id":"wa-3","source":"whatsapp","locator":"export-1 line 3",
-       "source_at":"2026-12-12T10:05:00Z","observed_at":"2026-12-12T10:58:00Z",
-       "fact":"A1 quoted EUR 1200.00 for harbor:4471"}
-    ]
+    }
   }
 }
 ```
 
-The evidence IDs above are display aliases unique within the order, backed by stable source keys. Use `projected`, `realized` or `unknown` for `margin_kind`. If arithmetic is blocked, return null for the affected amount. For orders outside the attribution exercise return null commission. Evaluated commission states are `ESTIMATED`, `HELD` or `REVIEW`. For missing attribution supply `allocations: []` and a review reason. A known pool may remain visible without any assigned shares.
+Margin kinds are `projected`, `realized` and `unknown`. Missing operands produce null, not zero. Orders outside the attribution exercise have null commission. Evaluated states are `ESTIMATED`, `HELD` or `REVIEW`; missing attribution yields empty allocations and a reason. Settlement source status and due classification remain distinct from payment to a supplier or bank payout.
 
 ## Booking verification
 
-`POST /api/voice/booking` uses this body. The sample code is synthetic and illustrative. Configure the actual demonstration code outside the source pages.
+`POST /api/voice/booking` takes the synthetic code as a string:
 
 ```json
 {"booking_ref":"4471","verification_code":"012345"}
 ```
 
-On successful verification return exactly these four fields.
+For successful verification return only the following allowlisted fields; `pickup` is the minimal extension to the original four-field contract:
 
 ```json
-{"status":"confirmed","balance_cents":30000,"currency":"EUR","freshness":"fresh"}
+{"status":"confirmed","balance_cents":30000,"currency":"EUR","freshness":"fresh","pickup":{"state":"unconfirmed","date":null,"time":null,"timezone":null}}
 ```
 
-Resolve the latest fresh booking and independently compute balance from its total and receipts. Do not pass through operator results, identifiers, chat text, supplier information, settlement, margin or attribution. If facts are stale, incomplete or unavailable, withhold the answer. The agent should say “I can't check that booking right now.”
+Verify booking identity and current portal freshness, then independently compute balance from trusted total and distinct confirmed receipts. If those required inputs are unavailable or stale, withhold the entire response. Evaluate pickup separately: until a current, evidence-supported case decision resolves the conflict, return `unconfirmed` and null values. After approval, return `state: "verified"` and the approved date/time/timezone only while its dependencies remain current. Unrelated cost changes do not suppress a valid pickup; a new relevant pickup claim makes it unconfirmed. Never send unreviewed competing claims to voice. Do not pass operator results, identifiers, chats, supplier information, settlement, margin or attribution. On unavailable required facts the agent says “I can't check that booking right now.”
 
 ## Test payment link
 
-`POST /api/voice/payment-link` repeats the verified booking body after the caller requests a link. Require a stable per-request `Idempotency-Key` from the call integration. Recheck the latest booking, verification, freshness and positive balance at issuance. Never accept an amount or redirect URL from the caller.
+`POST /api/voice/payment-link` repeats the verified booking body after the caller requests a link. Require a stable per-request `Idempotency-Key`. Recheck latest verified identity, portal freshness and positive balance; never accept an amount or redirect URL from the caller.
 
 ```json
 {
@@ -116,9 +153,9 @@ Resolve the latest fresh booking and independently compute balance from its tota
 }
 ```
 
-Use the configured origin and an unpredictable token. Persist creation and the operator event together. Under a lock deduplicate active links by booking, current snapshot and amount, including a retry with a new key for that same obligation. Return the same URL with `status` set to `reused` and no second event. Check the key separately to reject reuse for a changed obligation. A changed snapshot requires a fresh request. If the balance is zero, return 409 and create nothing.
+Persist creation and the operator event together. Under a lock deduplicate active links by booking and relevant obligation dependencies: identity, verified total/receipts, amount, currency and configured origin. Include the current dependency revision, not the global snapshot alone. A retry or new key for the same valid obligation returns the same URL as `reused` and creates no second event. Reject key reuse for a changed obligation. Zero balance returns 409 and creates nothing.
 
-`GET /test-pay/{token}` shows only “Test payment”, the amount and “No money will move”. It contains no payment controls, tracking or personal details. Expire it after 15 minutes or on snapshot change. Reject invalid or expired tokens with a generic unavailable page. Never return an expired URL on a retry. Require a new request key after expiry. Dashboard copy is “Test link created”. No delivery or charge is implied.
+`GET /test-pay/{token}` shows only “Test payment”, amount and “No money will move”. No payment controls, tracking or personal details. Expire after 15 minutes, when relevant obligation dependencies or configured origin change, or when required freshness is no longer valid. A pickup decision, unrelated invoice or other unrelated graph change alone does not expire it. Reject invalid or expired tokens with a generic unavailable page. Never return an expired URL on retry; require a new request key. Dashboard copy is “Test link created”; no delivery or charge is implied.
 
 ## Failure contract
 
@@ -126,11 +163,11 @@ Except for readiness and HTML views, return a JSON object such as `{"error":"ver
 
 | HTTP | Code | Client behavior |
 | --- | --- | --- |
-| 400 | `invalid_request` | Correct missing fields, invalid types or absent required idempotency key. |
-| 401 / 403 | `unauthorized` / `forbidden` | Check service credentials or role. No booking information. |
-| 403 | `verification_failed` | Give one generic verification failure and allow a bounded retry. |
-| 404 | `not_found` | Operator order or snapshot missing. Keep the explicit selection. |
-| 409 | `conflict` | Check active batch, prerequisites, key reuse, expiry or amount due. Never claim link creation. |
-| 422 | `invalid_capture` | Operator reviews staged evidence. Preserve the prior snapshot. |
+| 400 | `invalid_request` | Correct missing fields, types or idempotency key. |
+| 401 / 403 | `unauthorized` / `forbidden` | Check credentials or role. No booking information. |
+| 403 | `verification_failed` | Give a generic failure and allow a bounded retry. |
+| 404 | `not_found` | Operator case, order or snapshot missing; retain selection. |
+| 409 | `conflict` / `stale_dependency` | Reopen the current evidence or check key, prerequisite, expiry or balance. Never claim an action happened. |
+| 422 | `invalid_capture` | Review staged evidence and preserve the prior snapshot. |
 | 429 | `rate_limited` | Stop voice retries. |
-| 502 / 503 | `source_failed` / `unavailable` | Show failed refresh or withhold voice facts. Offer a later retry. |
+| 502 / 503 | `source_failed` / `unavailable` | Show failed refresh or withhold voice facts; offer a later retry. |
