@@ -1,0 +1,9 @@
+{
+  "observed_on": "2026-12-12",
+  "rows": [
+    {"row_id": "D-core", "source_row_id": "row-d1", "order_key": "harbor:4473", "service": "transport", "lineage": "D-core"},
+    {"row_id": "D-addon", "source_row_id": "row-d2", "order_key": "harbor:4473", "service": "accessibility-assist", "lineage": "D-addon"},
+    {"row_id": "D-repeat", "source_row_id": "row-d3", "order_key": "harbor:4473", "service": "transport", "lineage": "D-core"},
+    {"row_id": "D-single", "source_row_id": "row-d4", "order_key": "harbor:4474", "service": "single-service", "lineage": "D-single"}
+  ]
+}

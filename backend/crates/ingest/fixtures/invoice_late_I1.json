@@ -1,0 +1,5 @@
+{
+  "invoices": [
+    {"invoice_ref": "I1", "supplier": "S1", "po_ref": "PO1", "order_key": "harbor:4471", "currency": "EUR", "total_cents": 84000, "issued_on": "2026-12-12", "observed_at": "2026-12-12T11:00:00Z", "lines": []}
+  ]
+}

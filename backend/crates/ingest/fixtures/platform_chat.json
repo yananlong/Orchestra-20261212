@@ -1,0 +1,8 @@
+{
+  "channel": "platform",
+  "conversation_id": "conv-harbor-4471",
+  "messages": [
+    {"message_id": "m21", "sender_alias": "C1", "sender_role": "customer", "sent_at": "2026-12-12T10:08:00Z", "text": "Payment sent for harbor:4471."},
+    {"message_id": "m22", "sender_alias": "A2", "sender_role": "sales_agent", "sent_at": "2026-12-12T10:10:00Z", "text": "Receipt confirmed: R1 for harbor:4471."}
+  ]
+}
